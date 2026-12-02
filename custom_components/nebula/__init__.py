@@ -48,6 +48,7 @@ from .const import (
 from .device import panel_device_info
 from . import game_intent
 from . import help_intent
+from . import knowledge_intent
 from .manager import NebulaManager
 from .pairing import async_get_source_ip, async_lan_host_port, pair_uri
 from .panel import NebulaPanelView, PanelChannel
@@ -101,6 +102,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         _async_register_services(hass)
         game_intent.async_register(hass)
         help_intent.async_register(hass)
+        knowledge_intent.async_register(hass)
         hass.http.register_view(NebulaPanelView(panel))
         await _async_register_sidebar_panel(hass)
         domain_data["_http_registered"] = True
