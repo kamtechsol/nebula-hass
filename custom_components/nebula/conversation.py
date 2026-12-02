@@ -60,6 +60,20 @@ _FALL_THROUGH = {
     intent.IntentResponseErrorCode.NO_VALID_TARGETS,
 }
 
+# The built-in agent can also resolve a name as a device/area/person lookup
+# and, when nothing matches, reply with a non-error "sorry, I'm not aware of
+# any ..." sentence (response_type ACTION_DONE/QUERY_ANSWER, not ERROR)
+# instead of one of the error codes above — confirmed live for a Spotify
+# Connect zone name ("the void", handled by the handoff above) and for a
+# public figure's name ("who is kevin hart", which should reach
+# search_intent.py's Wikipedia grounding instead of dead-ending here).
+# Same failure shape both times, so it's caught once here for every case.
+_NO_MATCH_SPEECH = re.compile(
+    r"sorry.{0,40}(not aware of any|don'?t know (of )?any|couldn'?t find|"
+    r"do not see|don'?t see)\b",
+    re.IGNORECASE,
+)
+
 # Fallback-agent error shapes that are worth one retry (transient overload).
 _RETRYABLE = re.compile(
     r"overload|high.demand|quota|rate.limit|resource.exhausted|too many requests"
@@ -491,9 +505,11 @@ class NebulaConversationEntity(conversation.ConversationEntity):
     @staticmethod
     def _should_fall_through(result: conversation.ConversationResult) -> bool:
         resp = result.response
-        if resp.response_type != intent.IntentResponseType.ERROR:
-            return False
-        return resp.error_code in _FALL_THROUGH
+        if resp.response_type == intent.IntentResponseType.ERROR:
+            return resp.error_code in _FALL_THROUGH
+        speech = resp.speech or {}
+        said = speech.get("plain", {}).get("speech", "")
+        return bool(isinstance(said, str) and _NO_MATCH_SPEECH.search(said))
 
     @staticmethod
     def _is_error(result: conversation.ConversationResult) -> bool:
