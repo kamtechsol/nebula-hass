@@ -45,7 +45,6 @@ from .const import (
     CONF_ASSIST_FALLBACK_AGENT,
     CONF_ASSIST_LOCAL_FIRST,
     CONF_ASSIST_PERSONA,
-    CONF_SEARCH_API_KEY,
     DEFAULT_PERSONA,
     DOMAIN,
 )
@@ -261,14 +260,14 @@ class NebulaConversationEntity(conversation.ConversationEntity):
         if compound is not None:
             return compound
 
-        # 2c) general knowledge / search bucket by elimination. Real search +
-        # image fetch, summarized into a single string used as BOTH the
+        # 2c) general knowledge / search bucket by elimination. A real
+        # Wikipedia lookup, summarized into a single string used as BOTH the
         # spoken reply and the on-screen description — see search_intent.py.
-        # Falls through to the normal free-form answer below on any failure
-        # (no API key configured, search error, no validated images).
-        api_key = self._opt(CONF_SEARCH_API_KEY, "")
+        # No API key needed. Falls through to the normal free-form answer
+        # below on any failure (no match, disambiguation page, summary call
+        # failed).
         screen = await search_intent.async_build_search_screen(
-            self.hass, text, api_key=api_key, agent_id=agent, persona=self._persona()
+            self.hass, text, agent_id=agent, persona=self._persona()
         )
         if screen is not None:
             resp = intent.IntentResponse(language=user_input.language or "en")

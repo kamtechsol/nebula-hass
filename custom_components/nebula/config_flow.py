@@ -23,7 +23,6 @@ from .const import (
     CONF_ASSIST_LOCAL_FIRST,
     CONF_ASSIST_PERSONA,
     CONF_PANEL_TOKEN,
-    CONF_SEARCH_API_KEY,
     CONF_SPOTIFY_CLIENT_ID,
     CONF_SPOTIFY_CLIENT_SECRET,
     CONF_WEBAPP_URL,
@@ -84,9 +83,6 @@ class NebulaOptionsFlow(OptionsFlow):
                     CONF_ASSIST_PERSONA: (
                         user_input.get(CONF_ASSIST_PERSONA) or DEFAULT_PERSONA
                     ).strip(),
-                    CONF_SEARCH_API_KEY: (
-                        user_input.get(CONF_SEARCH_API_KEY) or ""
-                    ).strip(),
                     CONF_WEBAPP_URL: (user_input.get(CONF_WEBAPP_URL) or "").strip().rstrip("/"),
                 },
             )
@@ -132,13 +128,6 @@ class NebulaOptionsFlow(OptionsFlow):
                         CONF_ASSIST_PERSONA,
                         default=opts.get(CONF_ASSIST_PERSONA, DEFAULT_PERSONA),
                     ): selector.selector({"text": {"multiline": True}}),
-                    # Brave Search API key for Assist's on-screen search-result
-                    # cards (see search_intent.py) — blank disables the feature
-                    # entirely and general-knowledge questions stay voice-only.
-                    vol.Optional(
-                        CONF_SEARCH_API_KEY,
-                        default=opts.get(CONF_SEARCH_API_KEY, ""),
-                    ): str,
                     # Blank = pairing QR stays the `nebula://` deep link only
                     # (today's behavior, native-app-scanner-only).
                     vol.Optional(
