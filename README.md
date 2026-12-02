@@ -31,6 +31,10 @@ It gives Nebula clients one thing to talk to:
 
 ### HACS (custom repository)
 
+[![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=kamtechsol&repository=nebula-hass&category=integration)
+
+Click the button above (opens HACS straight to "Add this repository"), or add it by hand:
+
 1. HACS → ⋮ → **Custom repositories**
 2. Add `https://github.com/kamtechsol/nebula-hass`, category **Integration**
 3. Install **Nebula**, restart Home Assistant
