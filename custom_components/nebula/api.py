@@ -4,6 +4,7 @@
 * GET  /api/nebula/clients           (HA auth)  - who is currently connected
 * POST /api/nebula/pair              (no auth)  - exchange a single-use PIN for a long-lived token
 * GET  /api/nebula/pair_qr           (no auth)  - PNG QR of the live pairing code (404 if none)
+* GET  /api/nebula/pair_confirm      (HA auth)  - browser leg of the panel QR -> HA relay hand-off
 * POST /api/nebula/reminders/sync    (HA auth)  - replace the app-synced reminders batch
 * POST /api/nebula/relay_put/{id}    (HA auth)  - phone: drop a bind_ha payload for a panel to pick up
 * GET  /api/nebula/relay_poll/{id}   (no auth)  - panel: pop the payload dropped for its session id
@@ -20,13 +21,30 @@ from aiohttp import web
 import voluptuous as vol
 
 from homeassistant.auth.models import TOKEN_TYPE_LONG_LIVED_ACCESS_TOKEN
+from homeassistant.auth.models import User
 from homeassistant.components.http import KEY_HASS_USER, HomeAssistantView
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv
 
-from .const import CLIENT_NAME_MAX, DATA_MANAGER, DATA_REMINDERS, DOMAIN
+from .const import CLIENT_NAME_MAX, DATA_MANAGER, DATA_REMINDERS, DOMAIN, PAIR_TOKEN_PREFIX
 
 _LOGGER = logging.getLogger(__name__)
+
+
+async def _async_mint_long_lived_token(hass: HomeAssistant, user: User, client_name: str) -> str:
+    """One token per `client_name` — clears a stale one first. Shared by the
+    PIN-exchange flow (NebulaPairView) and the browser/relay flow
+    (NebulaPairConfirmView) so both mint tokens the exact same way."""
+    for tok in list(user.refresh_tokens.values()):
+        if tok.client_name == client_name:
+            hass.auth.async_remove_refresh_token(tok)
+    refresh_token = await hass.auth.async_create_refresh_token(
+        user,
+        client_name=client_name,
+        token_type=TOKEN_TYPE_LONG_LIVED_ACCESS_TOKEN,
+        access_token_expiration=timedelta(days=3650),
+    )
+    return hass.auth.async_create_access_token(refresh_token)
 
 
 def _manager(hass: HomeAssistant):
@@ -48,6 +66,7 @@ def async_register_http(hass: HomeAssistant) -> None:
     hass.http.register_view(NebulaClientsView())
     hass.http.register_view(NebulaPairView())
     hass.http.register_view(NebulaPairQRView())
+    hass.http.register_view(NebulaPairConfirmView())
     hass.http.register_view(NebulaRemindersSyncView())
     hass.http.register_view(NebulaRelayPutView())
     hass.http.register_view(NebulaRelayPollView())
@@ -129,18 +148,7 @@ class NebulaPairView(HomeAssistantView):
             return self.json_message("Pairing user unavailable", HTTPStatus.FORBIDDEN)
 
         client_name = f"Nebula: {body['client_name']}"
-        # One token per client name — clear a stale one first.
-        for tok in list(user.refresh_tokens.values()):
-            if tok.client_name == client_name:
-                hass.auth.async_remove_refresh_token(tok)
-
-        refresh_token = await hass.auth.async_create_refresh_token(
-            user,
-            client_name=client_name,
-            token_type=TOKEN_TYPE_LONG_LIVED_ACCESS_TOKEN,
-            access_token_expiration=timedelta(days=3650),
-        )
-        access_token = hass.auth.async_create_access_token(refresh_token)
+        access_token = await _async_mint_long_lived_token(hass, user, client_name)
 
         from homeassistant.helpers import network
 
@@ -207,6 +215,60 @@ class NebulaPairQRView(HomeAssistantView):
             content_type="image/png",
             headers={"Cache-Control": "no-store"},
         )
+
+
+class NebulaPairConfirmView(HomeAssistantView):
+    """Browser leg of the panel-QR -> Home Assistant relay hand-off.
+
+    Once a panel has discovered this Home Assistant instance over mDNS, its
+    own pairing QR points here instead of only at its own LAN IP (see
+    QrGen.pairingUri / PairingActivity.kt). Reached through the "Nebula"
+    sidebar panel (nebula_panel.js), so an ordinary camera scan lands in the
+    already-logged-in (or logs-in-first, same as any other HA panel) HA
+    frontend instead of needing the not-yet-released native app. It mints a
+    token exactly like NebulaPairView's PIN exchange, then drops it straight
+    into the same relay mailbox NebulaRelayPutView uses — the panel's own
+    `relay_poll` loop (already built for that fallback path) picks it up on
+    its next tick and finishes the bind, re-validating the PIN itself first
+    just like a direct `/cmd` POST would.
+    """
+
+    url = "/api/nebula/pair_confirm"
+    name = "api:nebula:pair_confirm"
+    requires_auth = True
+
+    async def get(self, request: web.Request) -> web.Response:
+        hass: HomeAssistant = request.app["hass"]
+        manager = _manager(hass)
+        if manager is None:
+            return self.json_message("Nebula not set up", HTTPStatus.SERVICE_UNAVAILABLE)
+
+        session = request.query.get("session")
+        pin = request.query.get("pin")
+        name = (request.query.get("name") or "Nebula panel")[:CLIENT_NAME_MAX]
+        if not session or not pin:
+            return self.json_message("Missing session or pin", HTTPStatus.BAD_REQUEST)
+
+        user = request.get(KEY_HASS_USER)
+        if user is None or not user.is_active:
+            return self.json_message("No active user on this request", HTTPStatus.FORBIDDEN)
+
+        access_token = await _async_mint_long_lived_token(
+            hass, user, f"{PAIR_TOKEN_PREFIX}{name}"
+        )
+
+        from homeassistant.helpers import network
+
+        try:
+            ha_url = network.get_url(hass, allow_internal=True, allow_external=True)
+        except network.NoURLAvailableError:
+            ha_url = ""
+
+        manager.relay_put(
+            session,
+            {"pin": pin, "ha_url": ha_url, "ha_token": access_token, "owner_name": user.name},
+        )
+        return self.json({"ok": True, "panel_name": name})
 
 
 class NebulaRelayPutView(HomeAssistantView):

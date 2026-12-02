@@ -10,10 +10,11 @@ from __future__ import annotations
 import logging
 import secrets
 import socket
+from pathlib import Path
 
 import voluptuous as vol
 
-from homeassistant.components import persistent_notification, zeroconf
+from homeassistant.components import panel_custom, persistent_notification, zeroconf
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP, Platform
 from homeassistant.core import (
@@ -101,6 +102,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         game_intent.async_register(hass)
         help_intent.async_register(hass)
         hass.http.register_view(NebulaPanelView(panel))
+        await _async_register_sidebar_panel(hass)
         domain_data["_http_registered"] = True
 
     await _async_advertise(hass, entry)
@@ -430,6 +432,37 @@ def _async_register_services(hass: HomeAssistant) -> None:
         schema=vol.Schema(
             {vol.Required("action"): cv.string}, extra=vol.ALLOW_EXTRA
         ),
+    )
+
+
+async def _async_register_sidebar_panel(hass: HomeAssistant) -> None:
+    """Serve nebula-panel.js and add "Nebula" to the sidebar — a stopgap
+    Nebula Home UI inside the stock frontend/app for people without the
+    native app yet, and the landing page a panel's own QR opens once it has
+    discovered this HA instance (see NebulaPairConfirmView in api.py)."""
+    static_dir = Path(__file__).parent / "panel_frontend"
+    url_path = "/nebula_static/nebula-panel.js"
+    try:
+        from homeassistant.components.http import StaticPathConfig
+
+        await hass.http.async_register_static_paths(
+            [StaticPathConfig(url_path, str(static_dir / "nebula-panel.js"), cache_headers=False)]
+        )
+    except ImportError:
+        # Older Home Assistant: register_static_path is sync, no StaticPathConfig.
+        hass.http.register_static_path(
+            url_path, str(static_dir / "nebula-panel.js"), cache_headers=False
+        )
+
+    await panel_custom.async_register_panel(
+        hass,
+        frontend_url_path="nebula",
+        webcomponent_name="nebula-panel",
+        sidebar_title="Nebula",
+        sidebar_icon="mdi:apps",
+        module_url=url_path,
+        embed_iframe=False,
+        require_admin=False,
     )
 
 
