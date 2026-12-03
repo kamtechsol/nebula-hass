@@ -529,8 +529,14 @@ class NebulaConversationEntity(conversation.ConversationEntity):
         raw_days = ((forecast or {}).get(entity_id) or {}).get("forecast") or []
         return (entity_id, raw_days) if raw_days else None
 
-    def _weather_screen(self, entity_id: str, raw_days: list[dict]) -> dict:
+    def _weather_screen(
+        self, entity_id: str, raw_days: list[dict], focus: int | None = None
+    ) -> dict:
+        """`focus` = index into `days` of the day the answer is about; absent
+        means current conditions (`now`). The panel's weather icon shows it."""
         state = self.hass.states.get(entity_id)
+        sun = self.hass.states.get("sun.sun")
+        now_temp = state.attributes.get("temperature") if state else None
         unit = (state.attributes.get("temperature_unit") if state else None) or "°F"
         days = [
             {
@@ -542,14 +548,22 @@ class NebulaConversationEntity(conversation.ConversationEntity):
             }
             for d in raw_days[:7]
         ]
-        return {
+        screen = {
             "v": 1,
             "type": "weather",
             "entity_id": entity_id,
             "location": (state.attributes.get("friendly_name") if state else None) or "Home",
             "unit": "F" if "F" in unit else "C",
             "days": days,
+            "now": {
+                "condition": state.state if state else "unknown",
+                "temp": round(now_temp) if isinstance(now_temp, (int, float)) else None,
+                "night": bool(sun and sun.state == "below_horizon"),
+            },
         }
+        if focus is not None and focus < len(days):
+            screen["focus"] = focus
+        return screen
 
     async def _attach_weather_screen(
         self, result: conversation.ConversationResult
@@ -578,13 +592,16 @@ class NebulaConversationEntity(conversation.ConversationEntity):
             return None
         today = dt_util.now().date()
         target = _target_date(text, today)
-        day = next((d for d in fc[1] if _local_date(d.get("datetime")) == target), None)
-        if day is None:
+        idx = next(
+            (i for i, d in enumerate(fc[1]) if _local_date(d.get("datetime")) == target), None
+        )
+        if idx is None:
             return None
+        day = fc[1][idx]
         resp = intent.IntentResponse(language=user_input.language or "en")
         resp.response_type = intent.IntentResponseType.QUERY_ANSWER
         resp.async_set_speech(_forecast_sentence(text, day, target, today))
-        _attach_screen(resp, self._weather_screen(*fc))
+        _attach_screen(resp, self._weather_screen(*fc, focus=idx))
         return conversation.ConversationResult(
             response=resp, conversation_id=user_input.conversation_id
         )
