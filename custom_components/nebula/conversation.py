@@ -69,7 +69,7 @@ _FALL_THROUGH = {
 # public figure's name ("who is kevin hart", which should reach
 # search_intent.py's Wikipedia grounding instead of dead-ending here).
 # Same failure shape both times, so it's caught once here for every case.
-_WAKE_TAIL = re.compile(r"^\W*(hey\s+|hi\s+|ok\s+)?(nebula|nabula|nebulah)\b[\s,.!?]*", re.IGNORECASE)
+_WAKE_TAIL = re.compile(r"^\W*((hey|hi|ok|okay)\W+)?(nebul\w*|nabula)\b\W*", re.IGNORECASE)
 _NO_MATCH_SPEECH = re.compile(
     r"sorry.{0,40}(not aware of any|don'?t know (of )?any|couldn'?t find|"
     r"do not see|don'?t see)\b"
