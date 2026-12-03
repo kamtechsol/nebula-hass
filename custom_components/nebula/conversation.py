@@ -27,7 +27,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
-from datetime import datetime
+from datetime import date, datetime, timedelta
 import logging
 import re
 
@@ -103,6 +103,68 @@ _WEATHER = re.compile(
     r"is it (going to|gonna) (rain|snow))\b",
     re.IGNORECASE,
 )
+# "who sang purple rain" / "play november rain" are not forecasts.
+_NOT_WEATHER = re.compile(r"\b(play|song|sang|sing|album|lyrics|movie|band|artist)\b", re.IGNORECASE)
+_WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+# HA weather condition ids → words that read naturally after "looks".
+_CONDITION_WORDS = {
+    "partlycloudy": "partly cloudy",
+    "clear-night": "clear",
+    "fog": "foggy",
+    "hail": "like hail",
+    "lightning": "stormy",
+    "lightning-rainy": "stormy",
+    "pouring": "very rainy",
+    "snowy-rainy": "sleety",
+    "windy-variant": "windy",
+    "exceptional": "unusual",
+}
+
+
+def _local_date(iso: str | None) -> date | None:
+    if not iso:
+        return None
+    try:
+        return dt_util.as_local(datetime.fromisoformat(iso.replace("Z", "+00:00"))).date()
+    except ValueError:
+        return None
+
+
+def _target_date(text: str, today: date) -> date:
+    """The day a forecast question asks about: tomorrow, a weekday, else today."""
+    t = text.lower()
+    if "tomorrow" in t:
+        return today + timedelta(days=1)
+    for i, name in enumerate(_WEEKDAYS):
+        if name in t:
+            return today + timedelta(days=(i - today.weekday()) % 7)
+    return today
+
+
+def _forecast_sentence(text: str, day: dict, target: date, today: date) -> str:
+    if target == today:
+        lead, mid = "Today", "today"
+    elif target == today + timedelta(days=1):
+        lead, mid = "Tomorrow", "tomorrow"
+    else:
+        lead = target.strftime("%A")
+        mid = f"on {lead}"
+    cond = day.get("condition") or "unknown"
+    cond = _CONDITION_WORDS.get(cond, cond.replace("-", " and "))
+    hi, lo = day.get("temperature"), day.get("templow")
+    temps = (
+        f", with a high of {round(hi)}° and a low of {round(lo)}°"
+        if hi is not None and lo is not None
+        else f", with a high of {round(hi)}°" if hi is not None else ""
+    )
+    precip = day.get("precipitation_probability")
+    t = text.lower()
+    if precip is not None and re.search(r"\b(rain|snow|umbrella|storm)", t):
+        kind = "snow" if "snow" in t else "rain"
+        odds = f"{round(precip)}% chance of {kind} {mid}"
+        verdict = f"Yes, there's a {odds}." if precip >= 50 else f"Probably not, only a {odds}."
+        return f"{verdict} It looks {cond}{temps}."
+    return f"{lead} looks {cond}{temps}."
 
 
 def _attach_screen(response: intent.IntentResponse, screen: dict) -> None:
@@ -247,6 +309,17 @@ class NebulaConversationEntity(conversation.ConversationEntity):
                     await self._attach_weather_screen(local)
                 return local
 
+        # 1b) forecast questions the built-in agent can't answer ("is it gonna
+        # rain tomorrow" — it only knows current conditions). Answered straight
+        # from the weather entity's forecast; no LLM, no Wikipedia. Before this,
+        # they fell into step 2c's Wikipedia lookup and blew the panel's
+        # think timeout summarizing some unrelated article.
+        is_weather = bool(_WEATHER.search(text)) and not _NOT_WEATHER.search(text)
+        if is_weather:
+            forecast = await self._answer_forecast(user_input, text)
+            if forecast is not None:
+                return forecast
+
         # 2) fallback LLM with the Nebula persona
         agent = self._fallback_agent()
         if not agent:
@@ -280,7 +353,8 @@ class NebulaConversationEntity(conversation.ConversationEntity):
         # No API key needed. Falls through to the normal free-form answer
         # below on any failure (no match, disambiguation page, summary call
         # failed).
-        screen = await search_intent.async_build_search_screen(
+        # Weather never goes to Wikipedia (no forecast data → plain LLM below).
+        screen = None if is_weather else await search_intent.async_build_search_screen(
             self.hass, text, agent_id=agent, persona=self._persona()
         )
         if screen is not None:
@@ -411,6 +485,45 @@ class NebulaConversationEntity(conversation.ConversationEntity):
             response=resp, conversation_id=user_input.conversation_id
         )
 
+    async def _fetch_forecast(self) -> tuple[str, list[dict]] | None:
+        """(entity_id, daily forecast) from the first weather entity, or None."""
+        entity_ids = self.hass.states.async_entity_ids("weather")
+        if not entity_ids:
+            return None
+        entity_id = entity_ids[0]
+        forecast = await self.hass.services.async_call(
+            "weather",
+            "get_forecasts",
+            {"type": "daily"},
+            target={"entity_id": entity_id},
+            blocking=True,
+            return_response=True,
+        )
+        raw_days = ((forecast or {}).get(entity_id) or {}).get("forecast") or []
+        return (entity_id, raw_days) if raw_days else None
+
+    def _weather_screen(self, entity_id: str, raw_days: list[dict]) -> dict:
+        state = self.hass.states.get(entity_id)
+        unit = (state.attributes.get("temperature_unit") if state else None) or "°F"
+        days = [
+            {
+                "label": _day_label(d.get("datetime")),
+                "condition": d.get("condition") or "unknown",
+                "hi": round(d["temperature"]) if d.get("temperature") is not None else None,
+                "lo": round(d["templow"]) if d.get("templow") is not None else None,
+                "precip_pct": d.get("precipitation_probability"),
+            }
+            for d in raw_days[:7]
+        ]
+        return {
+            "v": 1,
+            "type": "weather",
+            "entity_id": entity_id,
+            "location": (state.attributes.get("friendly_name") if state else None) or "Home",
+            "unit": "F" if "F" in unit else "C",
+            "days": days,
+        }
+
     async def _attach_weather_screen(
         self, result: conversation.ConversationResult
     ) -> None:
@@ -418,45 +531,36 @@ class NebulaConversationEntity(conversation.ConversationEntity):
         `weather` screen directive. Never raises — a failure here should
         never break the weather answer itself, just leave it voice-only."""
         try:
-            entity_ids = self.hass.states.async_entity_ids("weather")
-            if not entity_ids:
-                return
-            entity_id = entity_ids[0]
-            forecast = await self.hass.services.async_call(
-                "weather",
-                "get_forecasts",
-                {"type": "daily"},
-                target={"entity_id": entity_id},
-                blocking=True,
-                return_response=True,
-            )
-            raw_days = ((forecast or {}).get(entity_id) or {}).get("forecast") or []
-            if not raw_days:
-                return
-            state = self.hass.states.get(entity_id)
-            unit = (state.attributes.get("temperature_unit") if state else None) or "°F"
-            days = [
-                {
-                    "label": _day_label(d.get("datetime")),
-                    "condition": d.get("condition") or "unknown",
-                    "hi": round(d["temperature"]) if d.get("temperature") is not None else None,
-                    "lo": round(d["templow"]) if d.get("templow") is not None else None,
-                    "precip_pct": d.get("precipitation_probability"),
-                }
-                for d in raw_days[:7]
-            ]
-            screen = {
-                "v": 1,
-                "type": "weather",
-                "entity_id": entity_id,
-                "location": (state.attributes.get("friendly_name") if state else None)
-                or "Home",
-                "unit": "F" if "F" in unit else "C",
-                "days": days,
-            }
-            _attach_screen(result.response, screen)
+            fc = await self._fetch_forecast()
+            if fc is not None:
+                _attach_screen(result.response, self._weather_screen(*fc))
         except Exception:  # noqa: BLE001 - best effort only
             _LOGGER.exception("Nebula: couldn't attach weather screen")
+
+    async def _answer_forecast(
+        self, user_input: conversation.ConversationInput, text: str
+    ) -> conversation.ConversationResult | None:
+        """Spoken forecast answer + weather screen, or None if there's no
+        forecast for the asked-about day (caller falls back to the LLM)."""
+        try:
+            fc = await self._fetch_forecast()
+        except Exception:  # noqa: BLE001
+            _LOGGER.exception("Nebula: forecast lookup failed")
+            return None
+        if fc is None:
+            return None
+        today = dt_util.now().date()
+        target = _target_date(text, today)
+        day = next((d for d in fc[1] if _local_date(d.get("datetime")) == target), None)
+        if day is None:
+            return None
+        resp = intent.IntentResponse(language=user_input.language or "en")
+        resp.response_type = intent.IntentResponseType.QUERY_ANSWER
+        resp.async_set_speech(_forecast_sentence(text, day, target, today))
+        _attach_screen(resp, self._weather_screen(*fc))
+        return conversation.ConversationResult(
+            response=resp, conversation_id=user_input.conversation_id
+        )
 
     # ---------------------------------------------------------------- helpers
 
