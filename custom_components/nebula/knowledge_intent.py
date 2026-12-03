@@ -55,9 +55,19 @@ _KNOWLEDGE: list[dict] = [
             "what kind of assistant are you",
         ],
         "answer": (
-            "I'm Nebula, the voice and screen for this house. I run on Home "
-            "Assistant and a panel in the room, not out in the cloud."
+            "I'm Nebula Assist, the voice and screen of Nebula Home. I run "
+            "this house's lights, music and panels right here, not out in the cloud."
         ),
+    },
+    {
+        "id": "whats_your_name",
+        "questions": [
+            "what's your name",
+            "whats your name",
+            "what is your name",
+            "what should i call you",
+        ],
+        "answer": "I'm Nebula Assist, the assistant built into Nebula Home.",
     },
     {
         "id": "are_you_a_robot",

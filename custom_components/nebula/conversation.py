@@ -40,12 +40,13 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import dt as dt_util
 
 from . import multi_intent, search_intent, spotify_transfer
+from .learned import LearnedKnowledge
 from .const import (
     CONF_ASSIST_ENABLED,
     CONF_ASSIST_FALLBACK_AGENT,
-    CONF_ASSIST_LOCAL_FIRST,
     CONF_ASSIST_PERSONA,
     DEFAULT_PERSONA,
+    LEGACY_PERSONA_PREFIX,
     DOMAIN,
 )
 from .device import panel_device_info
@@ -80,6 +81,18 @@ _RETRYABLE = re.compile(
     r"|\b(429|500|502|503|504)\b",
     re.IGNORECASE,
 )
+
+# Gemini + Google Search can take a while; past this the local agent answers.
+_ASSIST_TIMEOUT = 12
+
+
+async def _ready(task, wait: float):
+    """The task's result if it finishes within `wait` seconds, else None."""
+    if task is None:
+        return None
+    done, _ = await asyncio.wait({task}, timeout=wait)
+    return task.result() if done else None
+
 
 _FILLER = re.compile(
     r"^\s*(as an ai(?: language model)?|i'?m (?:just|only) an ai|i am an ai)[,:]?\s*",
@@ -221,6 +234,11 @@ class NebulaConversationEntity(conversation.ConversationEntity):
         self._entry = entry
         self._attr_unique_id = f"{entry.entry_id}_conversation"
         self._attr_device_info = panel_device_info()
+        self._learned = LearnedKnowledge(hass)
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        await self._learned.async_load()
 
     @property
     def supported_languages(self) -> list[str] | str:
@@ -233,35 +251,38 @@ class NebulaConversationEntity(conversation.ConversationEntity):
         return self._entry.options.get(key, default)
 
     def _persona(self) -> str:
-        return str(self._opt(CONF_ASSIST_PERSONA, DEFAULT_PERSONA)).strip()
+        persona = str(self._opt(CONF_ASSIST_PERSONA, DEFAULT_PERSONA)).strip()
+        # Options saved before the Nebula Assist identity hold the old default
+        # text verbatim; upgrade those, keep anything the owner wrote.
+        return DEFAULT_PERSONA if persona.startswith(LEGACY_PERSONA_PREFIX) else persona
 
-    def _fallback_agent(self) -> str | None:
-        """Configured fallback agent, else deliberately pick the Gemini agent.
-
-        Auto-detect used to mean "whatever non-builtin conversation entity
-        happens to exist" — fine when Google Generative AI was the only
-        option, but fragile: any other conversation-capable integration
-        (another HACS agent, a second LLM) would silently steal the fallback
-        slot just by loading first. Prefer a `google_generative_ai_conversation`
-        platform entity by name; only fall back to "first other agent found"
-        if no Gemini entity exists.
-        """
+    def _assist_agent(self) -> str | None:
+        """The AI that answers questions and conversation: the configured
+        agent, else a Gemini agent, else any other — but never one with
+        device control. Smart-home changes only ever go through the local
+        built-in agent, so an agent that could change devices is skipped
+        even when it's the one configured. None = local answers only."""
         configured = self._opt(CONF_ASSIST_FALLBACK_AGENT, "")
-        if configured:
-            return configured
-
-        ent_reg = er.async_get(self.hass)
-        candidates = [
-            ent
-            for ent in ent_reg.entities.values()
-            if ent.domain == "conversation"
-            and ent.entity_id not in (BUILTIN_AGENT, self.entity_id)
-            and not ent.disabled
-        ]
-        for ent in candidates:
-            if ent.platform == "google_generative_ai_conversation":
-                return ent.entity_id
-        return candidates[0].entity_id if candidates else None
+        ents = sorted(
+            (
+                ent
+                for ent in er.async_get(self.hass).entities.values()
+                if ent.domain == "conversation"
+                and ent.entity_id not in (BUILTIN_AGENT, self.entity_id)
+                and not ent.disabled
+            ),
+            key=lambda ent: (
+                ent.entity_id != configured,
+                ent.platform != "google_generative_ai_conversation",
+            ),
+        )
+        for ent in ents:
+            state = self.hass.states.get(ent.entity_id)
+            features = (state.attributes.get("supported_features") or 0) if state else 0
+            if features & conversation.ConversationEntityFeature.CONTROL:
+                continue
+            return ent.entity_id
+        return None
 
     # ---------------------------------------------------------------- process
 
@@ -271,8 +292,6 @@ class NebulaConversationEntity(conversation.ConversationEntity):
         text = (user_input.text or "").strip()
         if not text:
             return self._say(user_input, "I didn't catch that.")
-
-        local_first = bool(self._opt(CONF_ASSIST_LOCAL_FIRST, True))
 
         # 0) Spotify Connect handoff — "move the music to the void" for a
         # zone that doesn't expose a working media_player intent through HA
@@ -302,12 +321,29 @@ class NebulaConversationEntity(conversation.ConversationEntity):
         # 1) built-in intent agent — device commands and "what's the weather"
         # both answer here. A weather match gets a real forecast screen
         # attached; anything else (a device command) is untouched, voice-only.
-        if local_first:
-            local = await self._converse(user_input, BUILTIN_AGENT)
-            if local is not None and not self._should_fall_through(local):
-                if not self._is_error(local) and _WEATHER.search(text):
-                    await self._attach_weather_screen(local)
-                return local
+        # Always runs (the old assist_local_first option is ignored): every
+        # smart-home change goes through this agent and never through an LLM.
+        local = await self._converse(user_input, BUILTIN_AGENT)
+        if local is not None and not self._should_fall_through(local):
+            if not self._is_error(local) and _WEATHER.search(text):
+                await self._attach_weather_screen(local)
+            return local
+
+        # 1a) compound commands ("turn on the lights and play jazz"), split
+        # locally and run clause by clause through the built-in agent only.
+        compound = await self._run_compound_command(user_input, text)
+        if compound is not None:
+            return compound
+
+        # 1c) anything command-shaped, or naming a device the built-in agent
+        # couldn't find, stays with the built-in agent's own reply. The AI
+        # never gets a smart-home request — it has no device control, and
+        # would only narrate a change that never happened.
+        if local is not None and (
+            multi_intent.COMMAND.match(text)
+            or local.response.error_code == intent.IntentResponseErrorCode.NO_VALID_TARGETS
+        ):
+            return local
 
         # 1b) forecast questions the built-in agent can't answer ("is it gonna
         # rain tomorrow" — it only knows current conditions). Answered straight
@@ -320,56 +356,58 @@ class NebulaConversationEntity(conversation.ConversationEntity):
             if forecast is not None:
                 return forecast
 
-        # 2) fallback LLM with the Nebula persona
-        agent = self._fallback_agent()
-        if not agent:
-            _LOGGER.warning("Nebula: no fallback conversation agent available")
-            return self._degraded(user_input)
-
-        # 2a) small talk — a client-side-only animation, no backend call
-        # beyond the normal Gemini reply itself.
-        if _GREETING.search(text):
-            llm = await self._converse_with_retry(user_input, agent)
-            if llm is not None:
-                _attach_screen(llm.response, {"v": 1, "type": "greeting"})
-                return self._polish(llm)
-            return self._degraded(user_input)
-
-        # 2b) compound multi-intent commands — "turn on the lights and play
-        # jazz" names two separate device commands in one sentence; the
-        # built-in agent only ever matches one sentence template per turn.
-        # Split (LLM, gated by a cheap regex pre-filter so plain single
-        # commands never pay for this) and run each piece back through that
-        # SAME built-in agent — see multi_intent.py. Returns None whenever
-        # this wasn't actually a compound command, so it falls through to
-        # the normal search/general-answer handling below untouched.
-        compound = await self._run_compound_command(user_input, agent, text)
-        if compound is not None:
-            return compound
-
-        # 2c) general knowledge / search bucket by elimination. A real
-        # Wikipedia lookup, summarized into a single string used as BOTH the
-        # spoken reply and the on-screen description — see search_intent.py.
-        # No API key needed. Falls through to the normal free-form answer
-        # below on any failure (no match, disambiguation page, summary call
-        # failed).
-        # Weather never goes to Wikipedia (no forecast data → plain LLM below).
-        screen = None if is_weather else await search_intent.async_build_search_screen(
-            self.hass, text, agent_id=agent, persona=self._persona()
+        # 2) Nebula Assist — Gemini with Google Search and NO device control
+        # (see _assist_agent) — answers questions and conversation. The
+        # Wikipedia lookup runs alongside it only to find a photo for the
+        # answer screen (and as the offline answer if Gemini fails).
+        agent = self._assist_agent()
+        greeting = bool(_GREETING.search(text))
+        page_task = (
+            None if greeting or is_weather
+            else self.hass.async_create_task(search_intent.async_find_subject(self.hass, text))
         )
-        if screen is not None:
+        if agent:
+            try:
+                async with asyncio.timeout(_ASSIST_TIMEOUT):
+                    llm = await self._converse_with_retry(user_input, agent)
+            except TimeoutError:
+                _LOGGER.info("Nebula: Nebula Assist timed out, answering locally")
+                llm = None
+            if llm is not None:
+                llm = self._polish(llm)
+                answer = (llm.response.speech or {}).get("plain", {}).get("speech") or ""
+                if greeting:
+                    _attach_screen(llm.response, {"v": 1, "type": "greeting"})
+                    return llm
+                page = await _ready(page_task, 1.5)
+                if page and search_intent.page_matches(page, answer):
+                    _attach_screen(llm.response, search_intent.screen_for(text, answer, page))
+                # The local agent learns from the AI, so it can answer this
+                # itself next time Gemini is unreachable.
+                if self._learned.learn(text, answer):
+                    _LOGGER.debug("Nebula: learned %r", text)
+                return llm
+        else:
+            _LOGGER.warning(
+                "Nebula: no AI agent without device control found — add a Google "
+                "Gemini conversation agent with no AI tools (e.g. \"Nebula Assist\")"
+            )
+
+        # 3) local fallback: what the local agent has learned, then Wikipedia.
+        if greeting:
+            return self._say(user_input, "Hi, I'm Nebula Assist. How can I help?")
+        known = self._learned.lookup(text)
+        if known is not None:
+            return self._say(user_input, known)
+        page = await page_task if page_task else None
+        if page:
+            answer = search_intent.extract_answer(page)
             resp = intent.IntentResponse(language=user_input.language or "en")
-            resp.async_set_speech(screen["description"])
-            _attach_screen(resp, screen)
+            resp.async_set_speech(answer)
+            _attach_screen(resp, search_intent.screen_for(text, answer, page))
             return conversation.ConversationResult(
                 response=resp, conversation_id=user_input.conversation_id
             )
-
-        # 2d) plain free-form answer, exactly as before this feature existed.
-        llm = await self._converse_with_retry(user_input, agent)
-        if llm is not None:
-            return self._polish(llm)
-
         return self._degraded(user_input)
 
     async def _converse_with_retry(
@@ -389,29 +427,15 @@ class NebulaConversationEntity(conversation.ConversationEntity):
         return None
 
     async def _run_compound_command(
-        self, user_input: conversation.ConversationInput, agent: str, text: str
+        self, user_input: conversation.ConversationInput, text: str
     ) -> conversation.ConversationResult | None:
-        """If `text` names multiple device/media commands in one sentence,
-        run each through the SAME resolution chain a single command would
-        get — built-in agent first, then the fallback LLM agent (which
-        often has its own tool-calling and can resolve things the rigid
-        built-in grammar can't, e.g. area-ambiguous targets) — and combine
-        into one result. Earlier versions only ever tried the built-in
-        agent per clause, which made every clause that the built-in grammar
-        couldn't directly resolve fail even when a standalone call with the
-        exact same text would have succeeded via the fallback agent;
-        confirmed by comparing "turn on the lights" dispatched here (failed)
-        against the identical text called standalone (resolved fine via
-        fallback). Returns None only if this isn't actually a compound
-        command at all (the split itself found fewer than 2 real commands),
-        so the caller continues to the normal single-command/conversational
-        path. If every split piece genuinely fails even after the fallback
-        attempt, that's reported as an honest failure here rather than
-        silently falling through to a plain LLM answer for the WHOLE
-        original sentence that might confidently narrate a success that
-        never happened (the failure mode this was built to catch — see the
-        "the void" test in this feature's rollout notes)."""
-        parts = await multi_intent.async_split_compound_command(self.hass, text, agent)
+        """If `text` names multiple smart-home commands in one sentence, run
+        each clause through the built-in agent — and ONLY the built-in agent:
+        smart-home changes never go through an LLM — and combine into one
+        result. A clause the built-in grammar can't resolve is reported as
+        failed, never handed to the AI. Returns None when `text` isn't a
+        compound command (see multi_intent.py)."""
+        parts = multi_intent.split_compound_command(text)
         if not parts:
             return None
 
@@ -429,13 +453,8 @@ class NebulaConversationEntity(conversation.ConversationEntity):
                 or self._should_fall_through(sub_result)
                 or self._is_error(sub_result)
             ):
-                # Built-in grammar couldn't resolve this clause on its own —
-                # give it the same fallback-agent chance a standalone
-                # command would get, instead of giving up immediately.
-                sub_result = await self._converse_with_retry(sub_input, agent)
-                if sub_result is None:
-                    failed.append(part)
-                    continue
+                failed.append(part)
+                continue
             sub_speech = (sub_result.response.speech or {}).get("plain", {}).get("speech")
             if isinstance(sub_speech, str) and sub_speech.strip():
                 spoken.append(sub_speech.strip())
