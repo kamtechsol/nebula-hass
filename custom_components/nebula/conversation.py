@@ -69,6 +69,7 @@ _FALL_THROUGH = {
 # public figure's name ("who is kevin hart", which should reach
 # search_intent.py's Wikipedia grounding instead of dead-ending here).
 # Same failure shape both times, so it's caught once here for every case.
+_WAKE_TAIL = re.compile(r"^\W*(hey\s+|hi\s+|ok\s+)?(nebula|nabula|nebulah)\b[\s,.!?]*", re.IGNORECASE)
 _NO_MATCH_SPEECH = re.compile(
     r"sorry.{0,40}(not aware of any|don'?t know (of )?any|couldn'?t find|"
     r"do not see|don'?t see)\b"
@@ -293,6 +294,12 @@ class NebulaConversationEntity(conversation.ConversationEntity):
         self, user_input: conversation.ConversationInput
     ) -> conversation.ConversationResult:
         text = (user_input.text or "").strip()
+        # Panels stream from just before wake detection, so STT can carry the
+        # wake word in ("Nebula what's the weather") — drop it.
+        stripped = _WAKE_TAIL.sub("", text)
+        if stripped and stripped != text:
+            text = stripped
+            user_input = dataclasses.replace(user_input, text=text)
         if not text:
             return self._say(user_input, "I didn't catch that.")
 
