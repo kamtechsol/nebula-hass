@@ -71,7 +71,10 @@ _FALL_THROUGH = {
 # Same failure shape both times, so it's caught once here for every case.
 _NO_MATCH_SPEECH = re.compile(
     r"sorry.{0,40}(not aware of any|don'?t know (of )?any|couldn'?t find|"
-    r"do not see|don'?t see)\b",
+    r"do not see|don'?t see)\b"
+    # "who is kevin hart" matches the built-in presence query and gets a
+    # bare "Not any" (no entities touched) — confirmed live 2026-12-03.
+    r"|^\s*not any\b",
     re.IGNORECASE,
 )
 
@@ -324,7 +327,14 @@ class NebulaConversationEntity(conversation.ConversationEntity):
         # Always runs (the old assist_local_first option is ignored): every
         # smart-home change goes through this agent and never through an LLM.
         local = await self._converse(user_input, BUILTIN_AGENT)
-        if local is not None and not self._should_fall_through(local):
+        # The built-in agent answers "hello" itself ("Hello from Home
+        # Assistant.", nothing touched) — greetings belong to Nebula Assist.
+        chit_chat = (
+            local is not None
+            and _GREETING.search(text)
+            and not (local.response.success_results or local.response.failed_results)
+        )
+        if local is not None and not chit_chat and not self._should_fall_through(local):
             if not self._is_error(local) and _WEATHER.search(text):
                 await self._attach_weather_screen(local)
             return local
@@ -335,14 +345,12 @@ class NebulaConversationEntity(conversation.ConversationEntity):
         if compound is not None:
             return compound
 
-        # 1c) anything command-shaped, or naming a device the built-in agent
-        # couldn't find, stays with the built-in agent's own reply. The AI
-        # never gets a smart-home request — it has no device control, and
-        # would only narrate a change that never happened.
-        if local is not None and (
-            multi_intent.COMMAND.match(text)
-            or local.response.error_code == intent.IntentResponseErrorCode.NO_VALID_TARGETS
-        ):
+        # 1c) anything command-shaped stays with the built-in agent's own
+        # reply. The AI never gets a smart-home request — it has no device
+        # control, and would only narrate a change that never happened.
+        # (Not NO_VALID_TARGETS on its own: "what is the capital of france"
+        # comes back as "no device called capital of france".)
+        if local is not None and multi_intent.COMMAND.match(text):
             return local
 
         # 1b) forecast questions the built-in agent can't answer ("is it gonna
