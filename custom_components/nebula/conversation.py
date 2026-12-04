@@ -13,7 +13,10 @@
 2. **Hand off for everything else.** Forecasts, general knowledge, "is it gonna
    rain tomorrow", semi-personal questions — anything the built-in agent can't
    match is forwarded to the configured fallback conversation agent (an LLM),
-   with a warm "Nebula" persona injected as the system prompt.
+   with a warm "Nebula" persona injected as the system prompt — unless
+   `router.py` finds it's about the household (its people, who's home, the
+   live state of its devices), which never leaves. What does leave goes in
+   its own conversation with no device id, and is logged (nebula.egress).
 
 3. **Degrade gracefully.** If the fallback is rate-limited / unreachable, retry
    once, then give a short honest reply instead of a raw error — and local
@@ -27,9 +30,10 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 import logging
 import re
+import time
 
 from homeassistant.components import conversation
 from homeassistant.config_entries import ConfigEntry
@@ -39,8 +43,9 @@ from homeassistant.helpers import entity_registry as er, intent
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import dt as dt_util
 
-from . import multi_intent, search_intent, spotify_transfer
+from . import forecast, multi_intent, search_intent, spotify_transfer, status
 from .learned import LearnedKnowledge
+from .router import CLOUD, EgressLog, async_vocab, leaks, route
 from .const import (
     CONF_ASSIST_ENABLED,
     CONF_ASSIST_FALLBACK_AGENT,
@@ -69,7 +74,7 @@ _FALL_THROUGH = {
 # public figure's name ("who is kevin hart", which should reach
 # search_intent.py's Wikipedia grounding instead of dead-ending here).
 # Same failure shape both times, so it's caught once here for every case.
-_WAKE_TAIL = re.compile(r"^\W*((hey|hi|ok|okay)\W+)?(nebul\w*|nabula)\b\W*", re.IGNORECASE)
+_WAKE_TAIL = re.compile(r"^\W*((hey|hi|ok|okay|a|ah|uh)\W+)?(nebul\w*|nabula)\b\W*", re.IGNORECASE)
 _NO_MATCH_SPEECH = re.compile(
     r"sorry.{0,40}(not aware of any|don'?t know (of )?any|couldn'?t find|"
     r"do not see|don'?t see)\b"
@@ -122,20 +127,6 @@ _WEATHER = re.compile(
 )
 # "who sang purple rain" / "play november rain" are not forecasts.
 _NOT_WEATHER = re.compile(r"\b(play|song|sang|sing|album|lyrics|movie|band|artist)\b", re.IGNORECASE)
-_WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
-# HA weather condition ids → words that read naturally after "looks".
-_CONDITION_WORDS = {
-    "partlycloudy": "partly cloudy",
-    "clear-night": "clear",
-    "fog": "foggy",
-    "hail": "like hail",
-    "lightning": "stormy",
-    "lightning-rainy": "stormy",
-    "pouring": "very rainy",
-    "snowy-rainy": "sleety",
-    "windy-variant": "windy",
-    "exceptional": "unusual",
-}
 
 
 def _local_date(iso: str | None) -> date | None:
@@ -145,43 +136,6 @@ def _local_date(iso: str | None) -> date | None:
         return dt_util.as_local(datetime.fromisoformat(iso.replace("Z", "+00:00"))).date()
     except ValueError:
         return None
-
-
-def _target_date(text: str, today: date) -> date:
-    """The day a forecast question asks about: tomorrow, a weekday, else today."""
-    t = text.lower()
-    if "tomorrow" in t:
-        return today + timedelta(days=1)
-    for i, name in enumerate(_WEEKDAYS):
-        if name in t:
-            return today + timedelta(days=(i - today.weekday()) % 7)
-    return today
-
-
-def _forecast_sentence(text: str, day: dict, target: date, today: date) -> str:
-    if target == today:
-        lead, mid = "Today", "today"
-    elif target == today + timedelta(days=1):
-        lead, mid = "Tomorrow", "tomorrow"
-    else:
-        lead = target.strftime("%A")
-        mid = f"on {lead}"
-    cond = day.get("condition") or "unknown"
-    cond = _CONDITION_WORDS.get(cond, cond.replace("-", " and "))
-    hi, lo = day.get("temperature"), day.get("templow")
-    temps = (
-        f", with a high of {round(hi)}° and a low of {round(lo)}°"
-        if hi is not None and lo is not None
-        else f", with a high of {round(hi)}°" if hi is not None else ""
-    )
-    precip = day.get("precipitation_probability")
-    t = text.lower()
-    if precip is not None and re.search(r"\b(rain|snow|umbrella|storm)", t):
-        kind = "snow" if "snow" in t else "rain"
-        odds = f"{round(precip)}% chance of {kind} {mid}"
-        verdict = f"Yes, there's a {odds}." if precip >= 50 else f"Probably not, only a {odds}."
-        return f"{verdict} It looks {cond}{temps}."
-    return f"{lead} looks {cond}{temps}."
 
 
 def _attach_screen(response: intent.IntentResponse, screen: dict) -> None:
@@ -239,10 +193,15 @@ class NebulaConversationEntity(conversation.ConversationEntity):
         self._attr_unique_id = f"{entry.entry_id}_conversation"
         self._attr_device_info = panel_device_info()
         self._learned = LearnedKnowledge(hass)
+        self._egress = EgressLog(hass)
+        # Panel conversation id → the cloud's own conversation id, so follow-ups
+        # keep context while the LLM's history only ever holds cloud-bound turns.
+        self._cloud_conv: dict[str, tuple[str, float]] = {}
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
         await self._learned.async_load()
+        await self._egress.async_load()
 
     @property
     def supported_languages(self) -> list[str] | str:
@@ -328,6 +287,14 @@ class NebulaConversationEntity(conversation.ConversationEntity):
         if play_on is not None:
             return self._say(user_input, play_on)
 
+        # 0b) a forecast for a named day or range ("is it gonna rain next week")
+        # — the built-in agent would answer with current conditions instead.
+        is_weather = bool(_WEATHER.search(text)) and not _NOT_WEATHER.search(text)
+        if is_weather and forecast.FUTURE.search(text):
+            answered = await self._answer_forecast(user_input, text)
+            if answered is not None:
+                return answered
+
         # 1) built-in intent agent — device commands and "what's the weather"
         # both answer here. A weather match gets a real forecast screen
         # attached; anything else (a device command) is untouched, voice-only.
@@ -360,16 +327,39 @@ class NebulaConversationEntity(conversation.ConversationEntity):
         if local is not None and multi_intent.COMMAND.match(text):
             return local
 
-        # 1b) forecast questions the built-in agent can't answer ("is it gonna
-        # rain tomorrow" — it only knows current conditions). Answered straight
-        # from the weather entity's forecast; no LLM, no Wikipedia. Before this,
-        # they fell into step 2c's Wikipedia lookup and blew the panel's
-        # think timeout summarizing some unrelated article.
-        is_weather = bool(_WEATHER.search(text)) and not _NOT_WEATHER.search(text)
+        # 1b) the home's state, read locally: device status, "what's on in the
+        # kitchen", Home Assistant server status. Never the cloud.
+        try:
+            said = await status.answer(self.hass, text)
+        except Exception:  # noqa: BLE001 - a status read must never break the turn
+            _LOGGER.exception("Nebula: status answer failed")
+            said = None
+        if said is not None:
+            return self._say(user_input, said, query=True)
+
+        # 1e) forecast questions the built-in agent can't answer ("is it gonna
+        # rain" with no date — it only knows current conditions). Answered from
+        # the weather entity's forecast (forecast.py); no LLM, no Wikipedia.
         if is_weather:
-            forecast = await self._answer_forecast(user_input, text)
-            if forecast is not None:
-                return forecast
+            answered = await self._answer_forecast(user_input, text)
+            if answered is not None:
+                return answered
+
+        # 1d) privacy router (router.py): anything about the household — its
+        # people, who's home, the live state of its devices — never leaves.
+        vocab = await async_vocab(self.hass)
+        where = route(text, vocab, multi_intent.COMMAND)
+        if where.to != CLOUD:
+            _LOGGER.debug("Nebula: kept local (%s): %r", where.reason, text)
+            if local is not None and not self._is_error(local) and where.reason == "presence":
+                return local
+            if where.reason == "panel":
+                return self._say(user_input, "That one runs on the panel itself.")
+            return self._say(
+                user_input,
+                "I couldn't answer that here, and I keep questions about your "
+                "household off the cloud.",
+            )
 
         # 2) Nebula Assist — Gemini with Google Search and NO device control
         # (see _assist_agent) — answers questions and conversation. The
@@ -377,18 +367,30 @@ class NebulaConversationEntity(conversation.ConversationEntity):
         # answer screen (and as the offline answer if Gemini fails).
         agent = self._assist_agent()
         greeting = bool(_GREETING.search(text))
-        page_task = (
-            None if greeting or is_weather
-            else self.hass.async_create_task(search_intent.async_find_subject(self.hass, text))
-        )
+        if (leak := leaks(text, vocab)) is not None:  # router said cloud; belt and braces
+            _LOGGER.warning("Nebula: blocked egress containing %r", leak)
+            return self._degraded(user_input)
+        page_task = None
+        if not (greeting or is_weather):
+            self._egress.record("wikipedia", text)
+            page_task = self.hass.async_create_task(search_intent.async_find_subject(self.hass, text))
         if agent:
+            # The gateway: the cloud's own conversation, no device id, logged.
+            cloud_input = dataclasses.replace(
+                user_input,
+                conversation_id=self._cloud_conversation(user_input.conversation_id),
+                device_id=None,
+            )
+            self._egress.record(agent, text)
             try:
                 async with asyncio.timeout(_ASSIST_TIMEOUT):
-                    llm = await self._converse_with_retry(user_input, agent)
+                    llm = await self._converse_with_retry(cloud_input, agent)
             except TimeoutError:
                 _LOGGER.info("Nebula: Nebula Assist timed out, answering locally")
                 llm = None
             if llm is not None:
+                self._remember_cloud(user_input.conversation_id, llm.conversation_id)
+                llm = dataclasses.replace(llm, conversation_id=user_input.conversation_id)
                 llm = self._polish(llm)
                 answer = (llm.response.speech or {}).get("plain", {}).get("speech") or ""
                 if greeting:
@@ -424,6 +426,16 @@ class NebulaConversationEntity(conversation.ConversationEntity):
                 response=resp, conversation_id=user_input.conversation_id
             )
         return self._degraded(user_input)
+
+    def _cloud_conversation(self, conv_id: str | None) -> str | None:
+        hit = self._cloud_conv.get(conv_id or "")
+        return hit[0] if hit and time.monotonic() - hit[1] < 300 else None
+
+    def _remember_cloud(self, conv_id: str | None, cloud_id: str | None) -> None:
+        if conv_id and cloud_id:
+            self._cloud_conv[conv_id] = (cloud_id, time.monotonic())
+            if len(self._cloud_conv) > 50:
+                del self._cloud_conv[min(self._cloud_conv, key=lambda k: self._cloud_conv[k][1])]
 
     async def _converse_with_retry(
         self, user_input: conversation.ConversationInput, agent: str
@@ -525,7 +537,7 @@ class NebulaConversationEntity(conversation.ConversationEntity):
         if not entity_ids:
             return None
         entity_id = entity_ids[0]
-        forecast = await self.hass.services.async_call(
+        reply = await self.hass.services.async_call(
             "weather",
             "get_forecasts",
             {"type": "daily"},
@@ -533,7 +545,7 @@ class NebulaConversationEntity(conversation.ConversationEntity):
             blocking=True,
             return_response=True,
         )
-        raw_days = ((forecast or {}).get(entity_id) or {}).get("forecast") or []
+        raw_days = ((reply or {}).get(entity_id) or {}).get("forecast") or []
         return (entity_id, raw_days) if raw_days else None
 
     def _weather_screen(
@@ -598,16 +610,15 @@ class NebulaConversationEntity(conversation.ConversationEntity):
         if fc is None:
             return None
         today = dt_util.now().date()
-        target = _target_date(text, today)
-        idx = next(
-            (i for i, d in enumerate(fc[1]) if _local_date(d.get("datetime")) == target), None
-        )
-        if idx is None:
+        span = forecast.parse_span(text, today)
+        days = [(d, f) for f in fc[1] if (d := _local_date(f.get("datetime"))) is not None]
+        said = forecast.answer(text, days, span, today)
+        if said is None:
             return None
-        day = fc[1][idx]
+        idx = next((i for i, (d, _) in enumerate(days) if d >= span.start), None)
         resp = intent.IntentResponse(language=user_input.language or "en")
         resp.response_type = intent.IntentResponseType.QUERY_ANSWER
-        resp.async_set_speech(_forecast_sentence(text, day, target, today))
+        resp.async_set_speech(said)
         _attach_screen(resp, self._weather_screen(*fc, focus=idx))
         return conversation.ConversationResult(
             response=resp, conversation_id=user_input.conversation_id
@@ -706,9 +717,11 @@ class NebulaConversationEntity(conversation.ConversationEntity):
         return result
 
     def _say(
-        self, user_input: conversation.ConversationInput, text: str
+        self, user_input: conversation.ConversationInput, text: str, query: bool = False
     ) -> conversation.ConversationResult:
         resp = intent.IntentResponse(language=user_input.language or "en")
+        if query:
+            resp.response_type = intent.IntentResponseType.QUERY_ANSWER
         resp.async_set_speech(text)
         return conversation.ConversationResult(
             response=resp, conversation_id=user_input.conversation_id

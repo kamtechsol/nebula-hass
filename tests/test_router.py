@@ -1,0 +1,123 @@
+"""Labelled routing set for router.py — run: python3 tests/test_router.py
+
+Vocabulary mirrors the live install (areas, people, zones, exposed entities as
+of 2026-12-04). Every case is (text, expected route). The router must never
+send a LOCAL case to the cloud; a CLOUD case routed local only costs an answer.
+"""
+
+import ast
+import importlib.util
+import pathlib
+import re
+import sys
+
+root = pathlib.Path(__file__).resolve().parents[1] / "custom_components" / "nebula"
+spec = importlib.util.spec_from_file_location("router", root / "router.py")
+router = sys.modules["router"] = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(router)
+
+# multi_intent.COMMAND, read from source so this runs without Home Assistant.
+_src = ast.parse((root / "multi_intent.py").read_text())
+COMMAND = next(
+    eval(compile(ast.Expression(n.value), "multi_intent", "eval"), {"re": re})
+    for n in _src.body
+    if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "COMMAND"
+)
+
+VOCAB = router.build_vocab(
+    people=["The Void", "Guest", "Kameron"],
+    places=["Home", "Home"],
+    home_names=[
+        "Bedroom", "Kam’s Bedroom", "Kitchen", "Lighting", "Living Room", "Misc",
+        "WhiteHouse", "Dummy Room", "Turn on all sockets", "The Void Roku (New)",
+        "[LG] webOS TV UT7000PUA", "Little Lamp", "TV Lights", "Klipsh Subwoofer",
+        "HeadBoard", "Strip Light", "Left Wing", "Right Wing", "Lamp 1 (Left Side)",
+        "Spotify heroband1t", "Kameron’s Bedroom", "Shopping list", "Home",
+        "Bulb 2", "Lightbulb 1", "Master Lighting", "LED Lighting", "Home Theater",
+        "PlayStation 5", "Front Porch", "Garage Overhead Light", "Box Fan",
+        "AV Cooling Fan Socket", "Lamp 2 (Right Side) Socket", "Set Alexa volume",
+    ],
+)
+
+L, C = router.LOCAL, router.CLOUD
+CASES = [
+    # household people — never leave
+    ("is Kam awake", L),
+    ("what time does Kameron get home", L),
+    ("tell me a joke about Kameron", L),
+    ("Kam’s birthday is in March, what should I get him", L),
+    ("how old is kam", L),
+    ("is the void playing music", L),
+    # presence
+    ("who's home", L),
+    ("is anyone home right now", L),
+    ("is somebody here", L),
+    ("who is in the house", L),
+    ("is everyone asleep", L),
+    # live state of things in this home
+    ("is the box fan on", L),
+    ("did I leave the front porch light on", L),
+    ("is the garage overhead light still on", L),
+    ("what's the temperature in the living room", L),
+    ("is the playstation 5 online", L),
+    ("what's the volume on the home theater", L),
+    ("is the strip light dim", L),
+    ("turn on the little lamp", L),
+    ("set the headboard to blue", L),
+    ("is the kitchen light on", L),
+    # the panel's own controls — run on-device
+    ("set the brightness to 40%", L),
+    ("dim the screen", L),
+    ("make the display brighter", L),
+    ("open settings", L),
+    ("go home", L),
+    ("take me to the shopping list", L),
+    ("show me the lights", L),
+    ("what devices are paired over bluetooth", L),
+    ("turn off bluetooth", L),
+    ("turn on bluetooth auto connect", L),
+    # general knowledge — fine to send
+    ("who is kevin hart", C),
+    ("what's the capital of france", C),
+    ("how far away is the moon", C),
+    ("how do I clean a kitchen", C),
+    ("what's a good box fan for a bedroom", C),
+    ("tell me a joke", C),
+    ("hello", C),
+    ("who won the super bowl in 2020", C),
+    ("how many calories are in an egg", C),
+    ("what does a subwoofer do", C),
+    ("what should I cook for dinner", C),
+    ("how do I make my house feel cozy", C),
+    ("is a playstation 5 worth it", C),
+    ("explain how a front porch is built", C),
+    ("what is a nebula", C),
+    ("what's the difference between led lighting and incandescent", C),
+    ("how do I fall asleep faster", C),
+    ("translate good morning into spanish", C),
+    ("who was the first person on the moon", C),
+    ("how do I get a guest to leave politely", C),
+    ("open a jar that's stuck", C),
+    ("how bright is the sun", C),
+    ("what is the brightest star", C),
+]
+
+
+def main() -> int:
+    bad = 0
+    for text, want in CASES:
+        got = router.route(text, VOCAB, COMMAND)
+        if got.to != want:
+            bad += 1
+            print(f"FAIL {want:>5} ← got {got.to:<5} {text!r}  ({got.reason})")
+    # Egress guard: no LOCAL-by-name case passes leaks().
+    for text, want in CASES:
+        if want == C:
+            assert router.leaks(text, VOCAB) is None, text
+    assert router.leaks("is Kameron home", VOCAB) == "Kameron"
+    print(f"{len(CASES) - bad}/{len(CASES)} routed as labelled")
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

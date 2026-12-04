@@ -1,0 +1,205 @@
+"""Privacy router + egress gateway: what may leave the home, and how.
+
+The local agent is the only thing that talks to the cloud LLM. Before a
+question goes out, `route()` decides — from Home Assistant's own registry, not
+from phrasing — whether it is about the household:
+
+* **local** — it names a household member (person entities, HA users, the
+  owner in a possessive area/device name like "Kam's Bedroom"), a private zone
+  or the home's location name; it asks who is home; or it asks about the state
+  of a device/area in this home ("is the box fan on"). These never leave: the
+  LLM couldn't see the state anyway and would only guess.
+* **local, panel** — brightness, Bluetooth and "open settings"-style commands,
+  which the panel itself runs; HA only acknowledges them.
+* **cloud** — everything else (general knowledge, conversation). Generic words
+  that happen to be device names ("how do I clean a kitchen") are fine to send.
+
+What goes out passes through the gateway (conversation.py step 2): its own
+conversation id that only ever holds cloud-bound turns, no device id, no
+tools, a final `leaks()` guard, and an entry in the outgoing log
+(`.storage/nebula.egress`) holding exactly what was sent.
+
+The core (`build_vocab`, `route`, `leaks`) is pure so `test_router.py` can
+check it against a labelled set without Home Assistant.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+import re
+import time
+
+LOCAL = "local"
+CLOUD = "cloud"
+
+# Names too generic to identify anyone (a "Guest" person, the "Home" zone).
+_GENERIC = {
+    "guest", "guests", "home", "house", "user", "admin", "owner", "family",
+    "kid", "kids", "mom", "dad", "misc", "dummy room", "the", "a",
+}
+
+_PRESENCE = re.compile(
+    r"\b(who'?s|who\s+is|who\s+are|any(one|body)|every(one|body)|some(one|body)|"
+    r"nobody|no\s*one)\b[^.?!]{0,25}?\b(home|here|in|out|away|back|awake|asleep|up)\b",
+    re.IGNORECASE,
+)
+# A home device/area mention plus one of these = a question about that thing's
+# live state, which only the local side can answer.
+_STATE = re.compile(
+    r"\b(on|off|open|opened|closed|locked|unlocked|playing|paused|running|idle|"
+    r"temperature|temp|humidity|brightness|bright|dim|volume|battery|status|state|"
+    r"connected|online|offline)\b",
+    re.IGNORECASE,
+)
+# Commands the panel runs on-device (PanelVoice / BtVoice) — the panel answers
+# them itself, so Home Assistant's copy of the turn must not go to the cloud.
+_PANEL = re.compile(
+    r"\b(brightness|bluetooth|blue tooth|auto[- ]?connect)\b"
+    r"|^(?=.*\b(dim|brighten|dimmer|brighter|darker)\b)(?=.*\b(screen|display|panel)\b)"
+    r"|^(please\s+)?(open|show( me)?|go to|go back to|take me to|switch to|bring up|launch|"
+    r"navigate to|pull up)\s+(the\s+|my\s+)?(settings|advanced settings|device hub|hub|device settings|"
+    r"lights|lighting|home controls|controls|sessions|active sessions|rooms|music|sources|now playing|"
+    r"player|playback|shopping list|shopping|games|game hub|twenty questions|20 questions|word chain|"
+    r"apps|app drawer|timers?|alarms?|reminders|equalizer|eq|radio|weather|forecast|about|"
+    r"home assistant|system health|hub status|status|home|home screen|dashboard|main screen)"
+    r"(\s+(screen|page|menu|app))?$"
+    r"|^(please\s+)?(go (back )?home|go back|close (this|that|it)|exit)$",
+    re.IGNORECASE,
+)
+_POSSESSIVE_OWNER = re.compile(r"\b([A-Z][\w-]{2,})'s\b")
+
+
+def _norm(text: str) -> str:
+    return text.replace("’", "'").replace("‘", "'")
+
+
+def _alternation(names: set[str]) -> re.Pattern | None:
+    names = {n for n in names if len(n) >= 3}
+    if not names:
+        return None
+    alts = "|".join(re.escape(n) for n in sorted(names, key=len, reverse=True))
+    # Lookarounds rather than \b: names can start/end with "[" or ")".
+    return re.compile(rf"(?<!\w)(?:{alts})(?!\w)", re.IGNORECASE)
+
+
+@dataclass(frozen=True)
+class Vocab:
+    private: re.Pattern | None
+    home: re.Pattern | None
+
+
+@dataclass(frozen=True)
+class Route:
+    to: str
+    reason: str
+
+
+def build_vocab(
+    *,
+    people: list[str],
+    places: list[str],
+    home_names: list[str],
+) -> Vocab:
+    """people: person entities + HA users. places: zones + location name.
+    home_names: areas, floors, exposed entities and their aliases."""
+    private: set[str] = set()
+    for name in [*people, *places]:
+        name = _norm(name).strip()
+        if name and name.lower() not in _GENERIC:
+            private.add(name)
+    for name in people:
+        # First names too ("Kameron Smith" → "Kameron").
+        first = _norm(name).split()[0] if name.split() else ""
+        if first[:1].isupper() and first.lower() not in _GENERIC:
+            private.add(first)
+    home: set[str] = set()
+    for name in home_names:
+        name = _norm(name).strip()
+        # The owner in "Kam's Bedroom" is a household member's name.
+        private.update(m.group(1) for m in _POSSESSIVE_OWNER.finditer(name)
+                       if m.group(1).lower() not in _GENERIC)
+        if name and name.lower() not in _GENERIC:
+            home.add(name)
+    return Vocab(private=_alternation(private), home=_alternation(home))
+
+
+def route(text: str, vocab: Vocab, command: re.Pattern) -> Route:
+    t = _norm(text).strip().rstrip(".?!")
+    if _PANEL.search(t):
+        return Route(LOCAL, "panel")
+    if vocab.private and (m := vocab.private.search(t)):
+        return Route(LOCAL, f"household name {m.group(0)!r}")
+    if _PRESENCE.search(t):
+        return Route(LOCAL, "presence")
+    if vocab.home and (m := vocab.home.search(t)) and (command.match(t) or _STATE.search(t)):
+        return Route(LOCAL, f"home device {m.group(0)!r}")
+    return Route(CLOUD, "general")
+
+
+def leaks(text: str, vocab: Vocab) -> str | None:
+    """Last check before anything is sent: a household name in it, or None."""
+    m = vocab.private.search(_norm(text)) if vocab.private else None
+    return m.group(0) if m else None
+
+
+# ------------------------------------------------------------ Home Assistant
+
+
+async def async_vocab(hass) -> Vocab:
+    """The registry-derived vocabulary, rebuilt at most every 5 minutes."""
+    cached = hass.data.get(_VOCAB_KEY)
+    if cached and time.monotonic() - cached[0] < 300:
+        return cached[1]
+    from homeassistant.components.homeassistant.exposed_entities import (
+        async_should_expose,
+    )
+    from homeassistant.helpers import area_registry as ar
+    from homeassistant.helpers import entity_registry as er
+    from homeassistant.helpers import floor_registry as fr
+
+    people = [s.name for s in hass.states.async_all("person")]
+    people += [
+        u.name for u in await hass.auth.async_get_users()
+        if u.name and u.is_active and not u.system_generated
+    ]
+    places = [s.name for s in hass.states.async_all("zone")]
+    places.append(hass.config.location_name or "")
+
+    home_names: list[str] = []
+    for area in ar.async_get(hass).async_list_areas():
+        home_names += [area.name, *area.aliases]
+    for floor in fr.async_get(hass).async_list_floors():
+        home_names += [floor.name, *floor.aliases]
+    ents = er.async_get(hass)
+    for state in hass.states.async_all():
+        if not async_should_expose(hass, "conversation", state.entity_id):
+            continue
+        home_names.append(state.name)
+        if (entry := ents.async_get(state.entity_id)) is not None:
+            home_names += list(entry.aliases)
+
+    vocab = build_vocab(people=people, places=places, home_names=home_names)
+    hass.data[_VOCAB_KEY] = (time.monotonic(), vocab)
+    return vocab
+
+
+_VOCAB_KEY = "nebula_router_vocab"
+_LOG_MAX = 500
+
+
+class EgressLog:
+    """Every request that left the home, exactly as sent (`.storage/nebula.egress`)."""
+
+    def __init__(self, hass) -> None:
+        from homeassistant.helpers.storage import Store
+
+        self._store = Store(hass, 1, "nebula.egress")
+        self._rows: list[dict] = []
+
+    async def async_load(self) -> None:
+        self._rows = (await self._store.async_load() or {}).get("rows", [])
+
+    def record(self, to: str, sent: str) -> None:
+        self._rows.append({"t": int(time.time()), "to": to, "sent": sent})
+        del self._rows[:-_LOG_MAX]
+        self._store.async_delay_save(lambda: {"rows": self._rows}, 10)
