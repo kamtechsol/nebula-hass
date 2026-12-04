@@ -93,7 +93,7 @@ def _exposed(hass: HomeAssistant) -> list[State]:
 def _find_area(hass: HomeAssistant, target: str):
     t = target.lower()
     for area in ar.async_get(hass).async_list_areas():
-        if t in (area.name.lower().replace("’", "'"), *(a.lower() for a in area.aliases)):
+        if t in (area.name.lower().replace("’", "'"), *(a.lower() for a in area.aliases if isinstance(a, str))):
             return area
     return None
 
@@ -105,7 +105,8 @@ def _find_entity(hass: HomeAssistant, target: str) -> State | None:
         names[s.name.lower().replace("’", "'")] = s
         if (entry := ents.async_get(s.entity_id)) is not None:
             for alias in entry.aliases:
-                names[alias.lower()] = s
+                if isinstance(alias, str):
+                    names[alias.lower()] = s
     t = target.lower()
     if t in names:
         return names[t]

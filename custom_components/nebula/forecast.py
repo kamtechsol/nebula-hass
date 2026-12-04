@@ -150,7 +150,8 @@ def answer(text: str, days: list[tuple[date, dict]], span: Span, today: date) ->
         best = max(((n, f.get("precipitation_probability") or 0) for n, (_, f) in zip(names, picked)),
                    key=lambda x: x[1])
         tail = f" The highest chance is {round(best[1])}% {_on(best[0])}." if best[1] else ""
-        return f"No {kind} expected {span.label}{short}.{tail}"
+        over = "over " if span.label.startswith("the ") else ""
+        return f"No {kind} expected {over}{span.label}{short}.{tail}"
     his = [f["temperature"] for _, f in picked if f.get("temperature") is not None]
     los = [f["templow"] for _, f in picked if f.get("templow") is not None]
     conds = [f.get("condition") or "unknown" for _, f in picked]

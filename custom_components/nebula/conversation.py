@@ -45,7 +45,7 @@ from homeassistant.util import dt as dt_util
 
 from . import forecast, multi_intent, search_intent, spotify_transfer, status
 from .learned import LearnedKnowledge
-from .router import CLOUD, EgressLog, async_vocab, leaks, route
+from .router import CLOUD, EgressLog, async_vocab, is_panel_command, leaks, route
 from .const import (
     CONF_ASSIST_ENABLED,
     CONF_ASSIST_FALLBACK_AGENT,
@@ -286,6 +286,12 @@ class NebulaConversationEntity(conversation.ConversationEntity):
         play_on = await spotify_transfer.async_maybe_play_on(self.hass, text)
         if play_on is not None:
             return self._say(user_input, play_on)
+
+        # 0a) the panel's own controls (brightness, Bluetooth, screens) — the
+        # panel runs them on-device; answer before the built-in agent can
+        # claim one ("set the brightness to 40%" → "couldn't understand").
+        if is_panel_command(text):
+            return self._say(user_input, "That one runs on the panel itself.")
 
         # 0b) a forecast for a named day or range ("is it gonna rain next week")
         # — the built-in agent would answer with current conditions instead.

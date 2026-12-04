@@ -102,6 +102,10 @@ def build_vocab(
 ) -> Vocab:
     """people: person entities + HA users. places: zones + location name.
     home_names: areas, floors, exposed entities and their aliases."""
+    # Registry alias lists can hold non-text sentinels (HA's "computed name").
+    people = [n for n in people if isinstance(n, str)]
+    places = [n for n in places if isinstance(n, str)]
+    home_names = [n for n in home_names if isinstance(n, str)]
     private: set[str] = set()
     for name in [*people, *places]:
         name = _norm(name).strip()
@@ -121,6 +125,11 @@ def build_vocab(
         if name and name.lower() not in _GENERIC:
             home.add(name)
     return Vocab(private=_alternation(private), home=_alternation(home))
+
+
+def is_panel_command(text: str) -> bool:
+    """Brightness / Bluetooth / screen navigation — the panel runs these itself."""
+    return bool(_PANEL.search(_norm(text).strip().rstrip(".?!")))
 
 
 def route(text: str, vocab: Vocab, command: re.Pattern) -> Route:
