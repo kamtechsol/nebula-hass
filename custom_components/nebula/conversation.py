@@ -75,6 +75,21 @@ _FALL_THROUGH = {
 # search_intent.py's Wikipedia grounding instead of dead-ending here).
 # Same failure shape both times, so it's caught once here for every case.
 _WAKE_TAIL = re.compile(r"^\W*((hey|hi|ok|okay|a|ah|uh)\W+)?(nebul\w*|nabula)\b\W*", re.IGNORECASE)
+# "play X on spotify" — Spotify is the service, not a device; without this the
+# built-in agent looks for a media player called "spotify" and fails
+# ("Sorry, I am not aware of any device called spotify").
+_SERVICE_TAIL = re.compile(
+    r"^(?P<cmd>(?:please\s+)?(?:play|put on|shuffle|queue|start playing|listen to)\b.+?)"
+    r"\s+(?:on|from|using|with|in|via|through|off)\s+(?:my\s+|the\s+)?spotify(?:\s+(?:music|app))?\W*$",
+    re.IGNORECASE,
+)
+# "play bohemian rhapsody" / "shuffle some jazz" — a song, artist, album or
+# playlist to search for and play on the Nebula player.
+_PLAY_QUERY = re.compile(
+    r"^(?:please\s+)?(?:play|put on|shuffle|listen to|start playing)\s+(?:me\s+|some\s+)?(?P<q>.+?)\W*$",
+    re.IGNORECASE,
+)
+_NOT_A_QUERY = re.compile(r"^(it|this|that|music|something|anything|again|the next song|next|previous)$", re.IGNORECASE)
 _NO_MATCH_SPEECH = re.compile(
     r"sorry.{0,40}(not aware of any|don'?t know (of )?any|couldn'?t find|"
     r"do not see|don'?t see)\b"
@@ -259,6 +274,9 @@ class NebulaConversationEntity(conversation.ConversationEntity):
         if stripped and stripped != text:
             text = stripped
             user_input = dataclasses.replace(user_input, text=text)
+        if (m := _SERVICE_TAIL.match(text)) is not None:
+            text = m.group("cmd").strip()
+            user_input = dataclasses.replace(user_input, text=text)
         if not text:
             return self._say(user_input, "I didn't catch that.")
 
@@ -324,6 +342,15 @@ class NebulaConversationEntity(conversation.ConversationEntity):
         compound = await self._run_compound_command(user_input, text)
         if compound is not None:
             return compound
+
+        # 1b') "play <song/artist/playlist>": the built-in agent only plays on
+        # players that support media search, which the Nebula player doesn't,
+        # so it can't place these. Search + play on the Nebula player instead
+        # (the panel picks the top Spotify result). Local; never the AI.
+        if (m := _PLAY_QUERY.match(text)) and not _NOT_A_QUERY.match(m.group("q")):
+            played = await self._play_query(m.group("q"))
+            if played is not None:
+                return self._say(user_input, played)
 
         # 1c) anything command-shaped stays with the built-in agent's own
         # reply. The AI never gets a smart-home request — it has no device
@@ -432,6 +459,25 @@ class NebulaConversationEntity(conversation.ConversationEntity):
                 response=resp, conversation_id=user_input.conversation_id
             )
         return self._degraded(user_input)
+
+    async def _play_query(self, query: str) -> str | None:
+        """Search-and-play `query` on this integration's media player."""
+        entity_id = er.async_get(self.hass).async_get_entity_id(
+            "media_player", DOMAIN, f"{self._entry.entry_id}_media_player"
+        )
+        if entity_id is None:
+            return None
+        try:
+            await self.hass.services.async_call(
+                "media_player",
+                "play_media",
+                {"entity_id": entity_id, "media_content_type": "music", "media_content_id": query},
+                blocking=True,
+            )
+        except Exception:  # noqa: BLE001 - fall back to the built-in agent's reply
+            _LOGGER.warning("Nebula: couldn't play %r", query, exc_info=True)
+            return None
+        return f"Playing {query}."
 
     def _cloud_conversation(self, conv_id: str | None) -> str | None:
         hit = self._cloud_conv.get(conv_id or "")
