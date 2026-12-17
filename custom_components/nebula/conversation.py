@@ -207,6 +207,9 @@ class NebulaConversationEntity(conversation.ConversationEntity):
         self._entry = entry
         self._attr_unique_id = f"{entry.entry_id}_conversation"
         self._attr_device_info = panel_device_info()
+        # Pin the id: newer HA prefixes the device name ("conversation.nebula_panel_nebula")
+        # on a fresh install, which breaks every voice assistant pointed at conversation.nebula.
+        self.entity_id = "conversation.nebula"
         self._learned = LearnedKnowledge(hass)
         self._egress = EgressLog(hass)
         # Panel conversation id → the cloud's own conversation id, so follow-ups

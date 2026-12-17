@@ -44,6 +44,8 @@ def async_register_websocket(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_spotify_link)
     websocket_api.async_register_command(hass, ws_spotify_status)
     websocket_api.async_register_command(hass, ws_spotify_unlink)
+    websocket_api.async_register_command(hass, ws_setup_status)
+    websocket_api.async_register_command(hass, ws_setup_action)
 
 
 @websocket_api.websocket_command(
@@ -217,3 +219,39 @@ async def ws_spotify_unlink(hass, connection, msg) -> None:
         return
     await link.async_unlink()
     connection.send_result(msg["id"], {"ok": True})
+
+
+def _entry(hass):
+    entries = hass.config_entries.async_entries(DOMAIN)
+    return entries[0] if entries else None
+
+
+@websocket_api.websocket_command({vol.Required("type"): "nebula/setup_status"})
+@callback
+def ws_setup_status(hass, connection, msg) -> None:
+    """The setup checklist for the sidebar page's Settings card."""
+    from . import setup_check
+
+    items = setup_check.checklist(hass, _entry(hass))
+    done, total = setup_check.progress(items)
+    connection.send_result(msg["id"], {"items": items, "done": done, "total": total})
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): "nebula/setup_action", vol.Required("action"): vol.In(["voice", "assist"])}
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_setup_action(hass, connection, msg) -> None:
+    """One-tap fixes from the checklist: create the voice assistant, or the
+    answer-only Nebula Assist agent (with recommended settings)."""
+    from . import setup_check
+
+    if msg["action"] == "voice":
+        await setup_check.async_create_voice(hass, setup_check.agent_id(hass, _entry(hass)))
+        ok = True
+    else:
+        ok = await setup_check.async_create_assist(hass)
+    items = setup_check.checklist(hass, _entry(hass))
+    done, total = setup_check.progress(items)
+    connection.send_result(msg["id"], {"ok": ok, "items": items, "done": done, "total": total})

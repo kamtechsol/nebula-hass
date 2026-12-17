@@ -51,6 +51,7 @@ const ICONS = {
   radio: '<rect x="3" y="8" width="18" height="12" rx="2"/><path d="M7 8l10-5"/><circle cx="15" cy="14" r="2.5"/><path d="M6 13h4M6 16h4"/>',
   bt: '<path d="M7 7l10 10-5 4V3l5 4L7 17"/>',
   x: '<path d="M6 6l12 12M18 6L6 18"/>',
+  warn: '<path d="M12 7v6M12 17h0"/>',
 };
 
 const ic = (n, s = 20, w = 1.8) =>
@@ -120,6 +121,7 @@ class NebulaPanel extends HTMLElement {
   }
 
   _init() {
+    this._loadSetup();
     const q = new URLSearchParams(location.search);
     if (q.get("session") && q.get("pin")) {
       this._pair = { session: q.get("session"), pin: q.get("pin"), name: q.get("name") || "Nebula panel", state: "ask" };
@@ -544,7 +546,7 @@ class NebulaPanel extends HTMLElement {
       ${code?.pin ? `<img class="qr" alt="Pairing QR code" src="/api/nebula/pair_qr?t=${code.t}"><p class="code">${esc(code.pin)}</p><small class="sec center">Valid about ${code.mins} min, single use.</small>` : ""}
       ${code?.error ? `<p class="err">Couldn't get a code: ${esc(code.error)}</p>` : ""}
       <div><button class="pill" data-act="code">${code?.pin ? "New code" : "Get a pairing code"}</button></div></div>`;
-    return `<div class="col gap24 settings">${this._title("Settings")}
+    return `<div class="col gap24 settings">${this._title("Settings")}${this._setupCard()}
       <section class="col gap10"><span class="lab">Pairing</span>${pairCard}</section>
       <section class="col gap10"><span class="lab">Nebula</span>
         ${nrow("speaker", "Panel", this._panelOnline ? "Online" : "Offline", 'href="/config/integrations/integration/nebula"')}
@@ -553,6 +555,45 @@ class NebulaPanel extends HTMLElement {
       <section class="col gap10"><span class="lab">About</span>
         <div class="nrow"><div class="col grow"><b>Home Assistant</b><small>${esc(this._hass.config?.version || "")}</small></div></div>
         <div class="nrow"><div class="col grow"><b>Signed in as</b><small>${esc(this._hass.user?.name || "")}</small></div></div></section></div>`;
+  }
+
+  // ---- Setup checklist (nebula/setup_status) — shown until everything required is done
+
+  async _loadSetup() {
+    if (!this._hass.user?.is_admin) return;
+    try { this._setup = await this._hass.callWS({ type: "nebula/setup_status" }); } catch (_) { this._setup = null; }
+    this._schedule(true);
+  }
+
+  async _setupAction(action) {
+    this._setupBusy = action; this._setupErr = null; this._schedule(true);
+    try {
+      const res = await this._hass.callWS({ type: "nebula/setup_action", action });
+      this._setup = res;
+      if (!res.ok) this._setupErr = "Couldn't do that here — open the integration to finish it.";
+    } catch (err) { this._setupErr = err?.message || "Something went wrong"; }
+    this._setupBusy = null; this._schedule(true);
+  }
+
+  _setupCard() {
+    const st = this._setup;
+    if (!st || st.done >= st.total) return "";
+    const glyph = { ok: "check", missing: "x", attention: "warn", todo: "" };
+    const label = { voice: "Create", assist: "Set up", ota: "Install", spotify: "Link" };
+    const opts = "/config/integrations/integration/nebula";
+    const rows = st.items.map((i) => {
+      let act = `<small class="sec">Done</small>`;
+      if (i.state !== "ok") {
+        const t = this._setupBusy === i.id ? "Working…" : label[i.id] || "Open";
+        act = i.action === "run" ? `<button class="pill sm" data-setup="${i.id}" ${this._setupBusy ? "disabled" : ""}>${t}</button>`
+          : `<a class="pill sm" href="${esc(i.url || opts)}">${t}</a>`;
+      }
+      return `<div class="srow"><span class="sg ${i.state}">${glyph[i.state] ? ic(glyph[i.state], 14, 3) : ""}</span>
+        <div class="col grow"><b>${esc(i.title)}${i.required ? "" : " · optional"}</b><small>${esc(i.detail)}</small></div>${act}</div>`;
+    }).join("");
+    return `<section class="card setup"><div class="col gap10 pad16"><div class="row"><b class="grow big">Finish setting up Nebula</b><small class="sec">${st.done} of ${st.total} done</small></div>
+      <div class="sbar"><div style="width:${Math.round((100 * st.done) / st.total)}%"></div></div>
+      ${this._setupErr ? `<p class="err">${esc(this._setupErr)}</p>` : ""}</div>${rows}</section>`;
   }
 
   // ---- Panel QR landing (?session&pin&name): confirm, then link via HA's relay
@@ -580,9 +621,10 @@ class NebulaPanel extends HTMLElement {
   // --------------------------------------------------------------- input
 
   _onClick(e) {
-    const el = e.target.closest("[data-act],[data-pick],[data-tab],[data-room],[data-area-power],[data-toggle],[data-scene],[data-source],[data-jump],[data-power],[data-void-off],[data-void-on]");
+    const el = e.target.closest("[data-act],[data-setup],[data-pick],[data-tab],[data-room],[data-area-power],[data-toggle],[data-scene],[data-source],[data-jump],[data-power],[data-void-off],[data-void-on]");
     if (!el || this._suppressClick) return;
     const d = el.dataset;
+    if (d.setup) return this._setupAction(d.setup);
     if (d.pick) {
       this._chosen.has(d.pick) ? this._chosen.delete(d.pick) : this._chosen.add(d.pick);
       this._saveChosen();
@@ -851,6 +893,13 @@ section { display: flex; flex-direction: column; gap: 10px; }
 .qr { display: block; width: 220px; height: 220px; margin: 4px auto 0; border-radius: 12px; image-rendering: pixelated; background: #FFFFFF; }
 .code { text-align: center; font-size: 40px; font-weight: 700; letter-spacing: .2em; margin: 0; font-variant-numeric: tabular-nums; }
 .err { color: #F87171; margin: 0; font-size: 14px; }
+.setup { padding: 0; overflow: hidden; max-width: 760px; } .setup .big { font-size: 18px; font-weight: 700; }
+.sbar { height: 6px; border-radius: 3px; background: var(--chip); } .sbar div { height: 6px; border-radius: 3px; background: var(--acc); }
+.srow { min-height: 68px; display: flex; align-items: center; gap: 16px; padding: 8px 16px; border-top: 1px solid var(--line); }
+.srow b { font-size: 15px; } .srow small { color: var(--sec); }
+.sg { width: 24px; height: 24px; border-radius: 12px; flex: none; display: flex; align-items: center; justify-content: center; border: 2px solid var(--sec); }
+.sg.ok { border-color: #4ADE80; color: #4ADE80; } .sg.missing { border-color: #F87171; color: #F87171; } .sg.attention { border-color: #FBBF24; color: #FBBF24; }
+.pill.sm { height: 36px; padding: 0 16px; border-radius: 18px; font-size: 14px; text-decoration: none; flex: none; }
 .settings, .roomview { max-width: 720px; }
 .pairwrap { max-width: 440px; margin: 0 auto; padding: 130px 24px 40px; position: relative; }
 .wide .pairwrap { padding-top: 90px; }

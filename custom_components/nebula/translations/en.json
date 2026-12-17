@@ -1,13 +1,65 @@
 {
   "config": {
     "step": {
-      "user": {
-        "title": "Nebula",
-        "description": "Set up the Nebula bridge. This exposes a combined room / scene / automation feed for the Nebula app and panel, advertises this instance on the LAN, and adds connection sensors.\n\nAfter setup, scan the QR in the **Pair the Nebula app** notification with the Nebula Home app."
+      "checklist": {
+        "title": "Set up Nebula",
+        "description": "Finish these to get voice, answers and music working. You can come back to this list any time from **Configure**.\n\n{status}",
+        "menu_options": {
+          "make_voice": "Create the Nebula voice assistant",
+          "make_assist": "Set up Nebula Assist (Gemini)",
+          "need_google": "Set up Nebula Assist (Gemini)",
+          "spotify": "Link Spotify (optional)",
+          "finish": "Finish — I'll do the rest later"
+        }
+      },
+      "make_voice": {
+        "title": "Create the Nebula voice assistant",
+        "description": "Creates a voice assistant called **Nebula** for your panels:\n\n{stt} → Nebula → {tts}\n\nChange the speech recognition or the voice later in Settings → Voice assistants.",
+        "data": {
+          "make_default": "Make it Home Assistant's default voice assistant"
+        },
+        "data_description": {
+          "make_default": "Panels use the default voice assistant. Recommended."
+        }
+      },
+      "need_google": {
+        "title": "Nebula Assist",
+        "description": "Nebula Assist answers questions and chats using Google Gemini. It never controls your devices — lights, music and timers always stay on Home Assistant's own agent.\n\nFirst add the **Google Generative AI** integration with your Gemini API key: [Add Google Generative AI](/config/integrations/dashboard/add?domain=google_generative_ai_conversation). Then come back and choose this step again."
+      },
+      "make_assist": {
+        "title": "Nebula Assist",
+        "description": "Nebula Assist answers questions and chats using Google Gemini. It never controls your devices — lights, music and timers always stay on Home Assistant's own agent.\n\n✅ Found **Google Generative AI**. Nebula will add an answer-only agent to it — no new API key needed.",
+        "data": {
+          "name": "Agent name",
+          "model": "Model",
+          "search": "Search the web for answers"
+        },
+        "data_description": {
+          "model": "The recommended model is fast and low-cost.",
+          "search": "Gemini can look things up. Uses more of your Google quota."
+        }
+      },
+      "spotify": {
+        "title": "Link Spotify",
+        "description": "Optional. Lets panels and the Nebula app sign in to Spotify with a QR code, so a panel can play as a Spotify speaker.\n\n{linked}\n\n{reachable}\n\n**Your Spotify developer app**\n1. Open [developer.spotify.com](https://developer.spotify.com/dashboard) → Create app\n2. Add this as the Redirect URI:\n\n`{redirect_uri}`\n\n3. Copy the app's Client ID and Client secret below. Leave both blank to skip.",
+        "data": {
+          "spotify_client_id": "Client ID",
+          "spotify_client_secret": "Client secret",
+          "unlink": "Unlink this Spotify account"
+        },
+        "data_description": {
+          "spotify_client_secret": "Leave blank to keep the saved secret.",
+          "unlink": "Panels and the app will need to sign in again."
+        }
       }
     },
+    "error": {
+      "spotify_rejected": "Spotify didn't accept that Client ID and secret. Check both and try again.",
+      "required": "Required"
+    },
     "abort": {
-      "single_instance_allowed": "Nebula is already configured."
+      "single_instance_allowed": "Nebula is already configured.",
+      "already_configured": "Nebula is already set up. Open Configure to change it."
     }
   },
   "services": {
@@ -22,15 +74,104 @@
   },
   "options": {
     "step": {
-      "init": {
-        "title": "Nebula",
-        "description": "Panel token (the Nebula panel uses this on /api/nebula/panel, or any valid Home Assistant token):\n\n**{token}**\n\nTick to generate a new one.\n\n---\n\n**Spotify link** — lets the display and app sign in to Spotify by opening a link or scanning a QR. Create a free app at developer.spotify.com, then add this exact redirect URI to it:\n\n`{redirect_uri}`\n\nThen paste the app's Client ID and Client Secret below. Leave blank to disable.",
+      "checklist": {
+        "title": "Set up Nebula",
+        "description": "Finish these to get voice, answers and music working. You can come back to this list any time from **Configure**.\n\n{status}",
+        "menu_options": {
+          "make_voice": "Create the Nebula voice assistant",
+          "make_assist": "Set up Nebula Assist (Gemini)",
+          "need_google": "Set up Nebula Assist (Gemini)",
+          "spotify": "Link Spotify (optional)",
+          "finish": "Done"
+        }
+      },
+      "make_voice": {
+        "title": "Create the Nebula voice assistant",
+        "description": "Creates a voice assistant called **Nebula** for your panels:\n\n{stt} → Nebula → {tts}\n\nChange the speech recognition or the voice later in Settings → Voice assistants.",
         "data": {
-          "regenerate": "Regenerate panel token",
-          "spotify_client_id": "Spotify Client ID",
-          "spotify_client_secret": "Spotify Client Secret"
+          "make_default": "Make it Home Assistant's default voice assistant"
+        },
+        "data_description": {
+          "make_default": "Panels use the default voice assistant. Recommended."
+        }
+      },
+      "need_google": {
+        "title": "Nebula Assist",
+        "description": "Nebula Assist answers questions and chats using Google Gemini. It never controls your devices — lights, music and timers always stay on Home Assistant's own agent.\n\nFirst add the **Google Generative AI** integration with your Gemini API key: [Add Google Generative AI](/config/integrations/dashboard/add?domain=google_generative_ai_conversation). Then come back and choose this step again."
+      },
+      "make_assist": {
+        "title": "Nebula Assist",
+        "description": "Nebula Assist answers questions and chats using Google Gemini. It never controls your devices — lights, music and timers always stay on Home Assistant's own agent.\n\n✅ Found **Google Generative AI**. Nebula will add an answer-only agent to it — no new API key needed.",
+        "data": {
+          "name": "Agent name",
+          "model": "Model",
+          "search": "Search the web for answers"
+        },
+        "data_description": {
+          "model": "The recommended model is fast and low-cost.",
+          "search": "Gemini can look things up. Uses more of your Google quota."
+        }
+      },
+      "spotify": {
+        "title": "Link Spotify",
+        "description": "Optional. Lets panels and the Nebula app sign in to Spotify with a QR code, so a panel can play as a Spotify speaker.\n\n{linked}\n\n{reachable}\n\n**Your Spotify developer app**\n1. Open [developer.spotify.com](https://developer.spotify.com/dashboard) → Create app\n2. Add this as the Redirect URI:\n\n`{redirect_uri}`\n\n3. Copy the app's Client ID and Client secret below. Leave both blank to skip.",
+        "data": {
+          "spotify_client_id": "Client ID",
+          "spotify_client_secret": "Client secret",
+          "unlink": "Unlink this Spotify account"
+        },
+        "data_description": {
+          "spotify_client_secret": "Leave blank to keep the saved secret.",
+          "unlink": "Panels and the app will need to sign in again."
+        }
+      },
+      "init": {
+        "title": "Nebula options",
+        "description": "What do you want to change?\n\nSetup: {progress} · Nebula Assist: {assist} · Spotify: {spotify}",
+        "menu_options": {
+          "checklist": "Setup checklist",
+          "voice_assist": "Voice & Nebula Assist",
+          "spotify": "Spotify",
+          "panels": "Panels & pairing"
+        }
+      },
+      "voice_assist": {
+        "title": "Voice & Nebula Assist",
+        "data": {
+          "pipeline": "Voice assistant the panel uses",
+          "assist_enabled": "Answer questions with Nebula Assist",
+          "assist_fallback_agent": "Answer agent",
+          "assist_local_first": "Handle device commands in Home Assistant first",
+          "assist_persona": "Personality"
+        },
+        "data_description": {
+          "pipeline": "Also becomes Home Assistant's default voice assistant. Change speech recognition or the voice in Settings → Voice assistants.",
+          "assist_enabled": "Questions and chat go to the agent below. Turn off to answer only from Home Assistant and what Nebula has learned.",
+          "assist_fallback_agent": "Only agents that can't control devices are listed.",
+          "assist_local_first": "Lights, music and timers never leave your home. Recommended.",
+          "assist_persona": "How Nebula Assist talks."
+        }
+      },
+      "panels": {
+        "title": "Panels & pairing",
+        "description": "**Pair the Nebula app**\nPairing code: {code}. Scan the QR in the **Pair the Nebula app** notification, or type the code in the app.\n\n**Panel key**\nThe secret panels use to talk to Home Assistant: `{token}`\nOnly change it if you think it has leaked — every panel will need to be linked again.",
+        "data": {
+          "new_code": "Make a new pairing code",
+          "show_key": "Show the full panel key",
+          "regenerate": "Make a new panel key",
+          "webapp_url": "Nebula web app address (optional)"
+        },
+        "data_description": {
+          "new_code": "Replaces the current code and re-sends the notification.",
+          "show_key": "Shows it here instead of saving.",
+          "regenerate": "Unlinks every panel.",
+          "webapp_url": "For example http://10.0.0.20:5173. Leave blank unless you host the web app yourself."
         }
       }
+    },
+    "error": {
+      "spotify_rejected": "Spotify didn't accept that Client ID and secret. Check both and try again.",
+      "required": "Required"
     }
   },
   "issues": {
