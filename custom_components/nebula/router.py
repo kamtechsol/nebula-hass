@@ -60,10 +60,15 @@ _PANEL = re.compile(
     r"navigate to|pull up)\s+(the\s+|my\s+)?(settings|advanced settings|device hub|hub|device settings|"
     r"lights|lighting|home controls|controls|sessions|active sessions|rooms|music|sources|now playing|"
     r"player|playback|shopping list|shopping|games|game hub|twenty questions|20 questions|word chain|"
+    r"memory match|nebula says|simon says|tic[- ]?tac[- ]?toe|star tap|"
     r"apps|app drawer|timers?|alarms?|reminders|equalizer|eq|radio|weather|forecast|about|"
     r"home assistant|system health|hub status|status|home|home screen|dashboard|main screen)"
     r"(\s+(screen|page|menu|app))?$"
-    r"|^(please\s+)?(go (back )?home|go back|close (this|that|it)|exit)$",
+    r"|^(please\s+)?(go (back )?home|go back|close (this|that|it)|exit)$"
+    # a game by name — PanelVoice starts it; keep "play memory match" off Spotify
+    r"|^(please\s+)?(let'?s|let us|i want to|can we|can i)?\s*(play|start)\s+(a game of\s+|the game\s+)?"
+    r"(twenty questions|20 questions|word chain|memory match|nebula says|simon says|tic[- ]?tac[- ]?toe|star tap)"
+    r"(\s+game)?$",
     re.IGNORECASE,
 )
 _POSSESSIVE_OWNER = re.compile(r"\b([A-Z][\w-]{2,})'s\b")

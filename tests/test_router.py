@@ -133,6 +133,14 @@ def main() -> int:
     return 1 if bad else 0
 
 
+def test_games_are_panel_commands():
+    for t in ["let's play Memory Match", "play star tap", "start Nebula Says", "open tic tac toe",
+              "I want to play word chain", "can we play a game of 20 questions"]:
+        assert router.is_panel_command(t), t
+    for t in ["play bohemian rhapsody", "play memory", "let's play a game", "start the timer"]:
+        assert not router.is_panel_command(t), t
+
+
 if __name__ == "__main__":
     sys.exit(main())
 
