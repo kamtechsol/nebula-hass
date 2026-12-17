@@ -16,6 +16,15 @@
 const ACCENT = "#8b5cf6";
 
 class NebulaPanel extends HTMLElement {
+  constructor() {
+    super();
+    // HA sets .hass *before* this element is attached, so the shadow root must
+    // exist from the start — creating it in connectedCallback (and painting
+    // "Loading…" there) used to overwrite whatever _init() had drawn, leaving
+    // the page stuck on "Loading…" forever.
+    this.attachShadow({ mode: "open" });
+  }
+
   setProperties(props) {
     const hadHass = !!this._hass;
     if (props.hass) this._hass = props.hass;
@@ -27,8 +36,7 @@ class NebulaPanel extends HTMLElement {
   }
 
   connectedCallback() {
-    if (!this.shadowRoot) this.attachShadow({ mode: "open" });
-    this._render(`<div class="wrap"><p class="muted">Loading…</p></div>`);
+    if (!this._initialized) this._render(`<div class="wrap"><p class="muted">Loading…</p></div>`);
   }
 
   _init() {
@@ -102,6 +110,14 @@ class NebulaPanel extends HTMLElement {
           </div>
         </header>
 
+        <section class="card">
+          <p class="eyebrow">Pair a phone or panel</p>
+          <div id="paircode">
+            <p class="muted">Get a code for the Nebula app — scan the QR, or type the 6 digits.</p>
+            <div class="row"><button id="getcode">Get a pairing code</button></div>
+          </div>
+        </section>
+
         <section class="card now-playing">
           <p class="eyebrow">Now playing</p>
           ${
@@ -156,6 +172,7 @@ class NebulaPanel extends HTMLElement {
       </div>
     `);
 
+    this.shadowRoot.getElementById("getcode")?.addEventListener("click", () => this._getCode());
     this.shadowRoot.querySelectorAll("[data-toggle]").forEach((btn) => {
       btn.addEventListener("click", () => this._toggle(btn.dataset.toggle));
     });
@@ -168,6 +185,28 @@ class NebulaPanel extends HTMLElement {
         btn.addEventListener("click", () => this._transport(btn.dataset.act));
       });
     }
+  }
+
+  async _getCode() {
+    const box = this.shadowRoot.getElementById("paircode");
+    try {
+      const res = await this._hass.callWS({
+        type: "call_service", domain: "nebula", service: "pair_code",
+        service_data: {}, return_response: true,
+      });
+      const pin = res?.response?.pin;
+      if (!pin) throw new Error(res?.response?.error || "no code returned");
+      const mins = Math.round((res.response.expires_in || 1800) / 60);
+      box.innerHTML = `
+        <img class="qr" alt="Pairing QR code" src="/api/nebula/pair_qr?t=${Date.now()}">
+        <p class="code">${_esc(pin)}</p>
+        <p class="muted">Scan with your phone's camera, or type this code in the Nebula app. Valid ~${mins} min, single use.</p>
+        <div class="row"><button id="getcode">New code</button></div>`;
+    } catch (err) {
+      box.innerHTML = `<p class="err">Couldn't get a code: ${_esc(err?.message || "unknown error")}</p>
+        <div class="row"><button id="getcode">Try again</button></div>`;
+    }
+    this.shadowRoot.getElementById("getcode")?.addEventListener("click", () => this._getCode());
   }
 
   _toggle(entityId) {
@@ -213,6 +252,8 @@ const CSS = `
   .eyebrow { text-transform: uppercase; letter-spacing: 0.06em; font-size: 11px; color: ${ACCENT}; margin: 0 0 6px; font-weight: 600; }
   .title { font-size: 18px; font-weight: 600; margin: 0; }
   .row { display: flex; gap: 10px; margin-top: 10px; }
+  .qr { display: block; width: 220px; height: 220px; margin: 8px auto; border-radius: 12px; image-rendering: pixelated; }
+  .code { text-align: center; font-size: 40px; font-weight: 700; letter-spacing: .2em; margin: 4px 0; }
   .row button { font-size: 20px; background: ${ACCENT}; color: #fff; border: none; border-radius: 10px; padding: 8px 16px; cursor: pointer; }
   .chips { display: flex; flex-wrap: wrap; gap: 8px; }
   .chip { background: rgba(139,92,246,0.12); border: 1px solid rgba(139,92,246,0.35); color: inherit; border-radius: 999px; padding: 8px 14px; font-size: 13px; cursor: pointer; }
