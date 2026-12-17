@@ -17,6 +17,7 @@ import voluptuous as vol
 from homeassistant.components import panel_custom, persistent_notification, zeroconf
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP, Platform
+from homeassistant.loader import async_get_integration
 from homeassistant.core import (
     HomeAssistant,
     ServiceCall,
@@ -463,7 +464,8 @@ async def _async_register_sidebar_panel(hass: HomeAssistant) -> None:
         webcomponent_name="nebula-panel",
         sidebar_title="Nebula",
         sidebar_icon="mdi:apps",
-        module_url=url_path,
+        # ?v= busts browser/companion-app caches when an update ships a new file.
+        module_url=f"{url_path}?v={(await async_get_integration(hass, DOMAIN)).version}",
         embed_iframe=False,
         require_admin=False,
     )
