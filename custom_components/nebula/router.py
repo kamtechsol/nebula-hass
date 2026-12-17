@@ -212,3 +212,14 @@ class EgressLog:
         self._rows.append({"t": int(time.time()), "to": to, "sent": sent})
         del self._rows[:-_LOG_MAX]
         self._store.async_delay_save(lambda: {"rows": self._rows}, 10)
+
+
+# Owner policy: nothing from OpenAI — not its API, models (GPT, o-series,
+# gpt-oss open weights, Whisper) or OpenAI-branded integrations. Matched
+# against an agent's integration name and its configured model id.
+_OPENAI = re.compile(r"openai|chatgpt|whisper|\bgpt[-_ ]?(\d|oss|o\b)|^o\d(-|$)", re.IGNORECASE)
+
+
+def is_openai(*names: str) -> bool:
+    """True if any integration/model name belongs to OpenAI (blacklisted)."""
+    return any(_OPENAI.search(n or "") for n in names)

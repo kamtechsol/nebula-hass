@@ -103,7 +103,21 @@ CASES = [
 ]
 
 
+
+def test_openai_blacklist():
+    is_openai = router.is_openai
+    for bad in ("openai_conversation", "azure_openai_conversation", "extended_openai_conversation",
+                "gpt-5-mini", "openai/gpt-4o", "gpt-oss-120b", "o3", "o4-mini", "chatgpt-4o-latest",
+                "https://api.openai.com/v1", "whisper-large-v3", "faster_whisper"):
+        assert is_openai(bad), bad
+    for ok in ("google_generative_ai_conversation", "anthropic", "claude-haiku-5-5", "ollama",
+               "deepseek-chat", "gemini-3-flash", "nebula", "llama3.1:8b", "qwen3", "mistral-small",
+               "openrouter", "litellm", "photo", "co3", "gemma3"):
+        assert not is_openai(ok), ok
+
+
 def main() -> int:
+    test_openai_blacklist()
     bad = 0
     for text, want in CASES:
         got = router.route(text, VOCAB, COMMAND)
@@ -121,3 +135,4 @@ def main() -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
+

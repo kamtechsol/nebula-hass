@@ -45,7 +45,7 @@ from homeassistant.util import dt as dt_util
 
 from . import forecast, multi_intent, search_intent, spotify_transfer, status
 from .learned import LearnedKnowledge
-from .router import CLOUD, EgressLog, async_vocab, is_panel_command, leaks, route
+from .router import CLOUD, EgressLog, async_vocab, is_openai, is_panel_command, leaks, route
 from .const import (
     CONF_ASSIST_ENABLED,
     CONF_ASSIST_FALLBACK_AGENT,
@@ -262,8 +262,31 @@ class NebulaConversationEntity(conversation.ConversationEntity):
             features = (state.attributes.get("supported_features") or 0) if state else 0
             if features & conversation.ConversationEntityFeature.CONTROL:
                 continue
+            if self._openai_backed(ent):
+                _LOGGER.warning("Nebula: skipping %s — OpenAI is blacklisted", ent.entity_id)
+                continue
             return ent.entity_id
         return None
+
+    def _openai_backed(self, ent: er.RegistryEntry) -> bool:
+        """Blacklist check: the integration itself, or the model it's set to
+        (OpenAI-compatible routers like OpenRouter/LiteLLM can still point at
+        a GPT model)."""
+        names = [ent.platform]
+        entry = (
+            self.hass.config_entries.async_get_entry(ent.config_entry_id)
+            if ent.config_entry_id else None
+        )
+        if entry is not None:
+            names.append(entry.domain)
+            blobs = [entry.data, entry.options] + [
+                sub.data for sub in getattr(entry, "subentries", {}).values()
+            ]
+            names += [
+                v for b in blobs for k, v in b.items()
+                if isinstance(v, str) and ("model" in k or k in ("base_url", "url", "host"))
+            ]
+        return is_openai(*names)
 
     # ---------------------------------------------------------------- process
 
