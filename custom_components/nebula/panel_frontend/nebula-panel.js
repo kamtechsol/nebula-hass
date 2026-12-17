@@ -276,8 +276,8 @@ class NebulaPanel extends HTMLElement {
   _greeting() {
     const h = new Date().getHours();
     const part = h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening";
-    const first = (this._hass.user?.name || "").split(" ")[0];
-    return first ? `${part}, ${esc(first)}` : part;
+    const name = this._hass.user?.name || "";
+    return name ? `${part}, ${esc(name)}` : part;
   }
 
   // ---- Home
@@ -316,7 +316,7 @@ class NebulaPanel extends HTMLElement {
     return `<span class="lab">Playing now</span>
       <div class="card col gap12 pad14">
         <div class="row gap12">${this._art(72, 10)}<div class="col grow"><span class="src">${m.source === "spotify" ? SPOT : ""}${esc(SOURCE_NAME[m.source] || m.source || "Nebula")}</span><b class="t17">${esc(t.title || "Nothing playing")}</b><small>${esc(t.artist || "")}</small></div></div>
-        ${this._progressBar()}
+        ${m.track?.durationMs ? this._progressBar() : ""}
         <div class="row around">
           <button class="icon" data-act="prev" aria-label="Previous">${ic("prev", 24)}</button>
           <button class="playbtn" style="--s:56px" data-act="playpause" aria-label="${m.playing ? "Pause" : "Play"}">${ic(m.playing ? "pause" : "play", 22)}</button>
@@ -656,7 +656,7 @@ class NebulaPanel extends HTMLElement {
 }
 
 const CSS = `
-:host { display: block; height: 100%; }
+:host { display: block; height: 100vh; height: 100dvh; }
 * { box-sizing: border-box; }
 .loading { padding: 40px; font-family: Roboto, sans-serif; color: var(--secondary-text-color); }
 .app { --acc: #7C3AED; position: relative; height: 100%; overflow: hidden; font-family: Roboto, system-ui, sans-serif; color: var(--tx); background: var(--bg); -webkit-font-smoothing: antialiased; }
