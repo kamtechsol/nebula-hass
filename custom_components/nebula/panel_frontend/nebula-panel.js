@@ -13,6 +13,8 @@
  */
 
 const ICONS = {
+  check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+  sliders: '<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>',
   menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
   home: '<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
   music: '<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>',
@@ -87,6 +89,10 @@ class NebulaPanel extends HTMLElement {
     this._sig = "";
     this.shadowRoot.addEventListener("click", (e) => this._onClick(e));
     this.shadowRoot.addEventListener("pointerdown", (e) => this._onPointerDown(e));
+    this.shadowRoot.addEventListener("input", (e) => this._onInput(e));
+    this.shadowRoot.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && this._picking) { this._picking = false; this._schedule(true); }
+    });
   }
 
   // ------------------------------------------------------------ HA plumbing
@@ -149,7 +155,7 @@ class NebulaPanel extends HTMLElement {
     if (this._raf) return;
     this._raf = requestAnimationFrame(() => {
       this._raf = null;
-      if (this._drag) return;
+      if (this._drag || (this._picking && !force)) return;
       const sig = this._signature();
       if (!force && sig === this._sig) return;
       this._sig = sig;
@@ -448,22 +454,83 @@ class NebulaPanel extends HTMLElement {
 
   // ---- Sessions
 
+  // Same rule as the iOS app (SessionsStore): the players you chose while
+  // they're on, plus anything playing. Chosen per browser/device.
+  _isOn(p) { return !["off", "standby", "idle", "unavailable", "unknown"].includes(p.state); }
+  get _chosen() {
+    if (!this._chosenSet) {
+      const raw = localStorage.getItem("nebula.sessions");
+      const vid = this._voidId();
+      this._chosenSet = new Set(raw != null ? raw.split(",").filter(Boolean) : vid ? [vid] : []);
+    }
+    return this._chosenSet;
+  }
+  _saveChosen() { localStorage.setItem("nebula.sessions", [...this._chosen].sort().join(",")); }
+  _visibleSessions() {
+    return this._players()
+      .filter((p) => (this._chosen.has(p.entity_id) && this._isOn(p)) || p.state === "playing")
+      .sort((a, b) => (b.state === "playing") - (a.state === "playing") || this._name(a).localeCompare(this._name(b)));
+  }
+  _origin(p) {
+    const plat = this._hass.entities?.[p.entity_id]?.platform || "";
+    const nice = { music_assistant: "Music Assistant queue", control4: "Control4", roku: "Roku", apple_tv: "Apple TV",
+      spotify: "Spotify", cast: "Google Cast", sonos: "Sonos", denonavr: "Denon", nebula: "Nebula" }[plat];
+    return nice || (plat ? plat.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase()) : p.attributes.app_name || "");
+  }
+
   _sessions(wide) {
-    const ps = this._players();
+    const ps = this._visibleSessions();
     const rows = ps.map((p) => {
-      const on = !["off", "standby", "idle", "unavailable", "unknown"].includes(p.state);
+      const on = this._isOn(p);
       const a = p.attributes;
       const sub = [a.media_title, a.source, p.state].filter(Boolean)[0];
       const vol = a.volume_level != null ? a.volume_level * 100 : null;
       return `<div class="card session ${on ? "on" : ""}"><div class="row gap12"><span class="zi">${ic("tv", 20)}</span>
         <div class="col grow"><b>${esc(this._name(p))}</b><small>${esc(sub)}</small></div>
         <button class="pwr" data-power="${p.entity_id}" data-on="${on}" aria-label="Turn ${esc(this._name(p))} ${on ? "off" : "on"}">${ic("power", 18, 2)}</button></div>
-        ${on && vol != null ? `<div class="row gap10 zv">${ic("vol", 16)}${this._slider("room:" + p.entity_id, vol, on ? "#FFFFFF" : "var(--icon)")}<span class="num">${Math.round(vol)}</span></div>` : ""}</div>`;
+        ${on && vol != null ? `<div class="row gap10 zv">${ic("vol", 16)}${this._slider("room:" + p.entity_id, vol, "#FFFFFF")}<span class="num">${Math.round(vol)}</span></div>` : ""}</div>`;
     }).join("");
-    const anyOn = ps.some((p) => !["off", "standby", "idle", "unavailable", "unknown"].includes(p.state));
-    return `<div class="col gap24">${this._title("Sessions", "Everything playing around the house")}
-      ${anyOn ? `<div><button class="pill red" data-act="alloff">${ic("power", 16, 2)}Power off all</button></div>` : ""}
-      <div class="${wide ? "grid2" : "col"} gap10">${rows || `<p class="sec">No media players found in Home Assistant.</p>`}</div></div>`;
+    const playing = ps.filter((p) => p.state === "playing").length;
+    const n = this._chosen.size;
+    const empty = n
+      ? `<p class="sec">Nothing on right now.</p>`
+      : `<p class="sec">No players chosen yet. Choose the TVs, receivers and rooms you want here.</p>`;
+    return `<div class="col gap22">${this._title("Sessions", `${playing} playing · ${n} player${n === 1 ? "" : "s"} chosen`)}
+      <div class="row gap10">${ps.length ? `<button class="pill red" data-act="alloff">${ic("power", 16, 2)}Power off all</button>` : ""}
+      <button class="ghost tall" data-act="pick">${ic("sliders", 16, 2)}Choose players</button></div>
+      <div class="${wide ? "grid3" : "col"} gap10">${rows || empty}</div>
+      ${rows ? `<small>Shows the players you chose while they're on, plus anything that starts playing.</small>` : ""}</div>
+      ${this._picking ? this._picker() : ""}`;
+  }
+
+  _picker() {
+    const q = (this._pickQuery || "").toLowerCase();
+    const rows = this._players().map((p) => {
+      const on = this._chosen.has(p.entity_id);
+      const origin = this._origin(p);
+      const hay = `${this._name(p)} ${origin} ${p.entity_id}`.toLowerCase();
+      return `<button class="pick" role="checkbox" aria-checked="${on}" data-pick="${p.entity_id}" data-hay="${esc(hay)}" ${q && !hay.includes(q) ? "hidden" : ""}>
+        <span class="box ${on ? "on" : ""}">${on ? ic("check", 16, 2.6) : ""}</span>
+        <span class="col grow"><b>${esc(this._name(p))}</b><small>${esc([origin, p.entity_id].filter(Boolean).join(" · "))}</small></span>
+        ${p.state === "playing" ? `<span class="playing">Playing</span>` : ""}</button>`;
+    }).join("");
+    return `<div class="scrim" data-act="pickdone"></div>
+      <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="pick-title">
+        <div class="col gap6 sheethead">
+          <div class="row"><h2 id="pick-title" class="grow">Choose players</h2><button class="icon mut sm" data-act="pickdone" aria-label="Close">${ic("x", 20)}</button></div>
+          <small>Sessions shows these while they're on. Anything playing shows up either way.</small>
+          <input class="search" type="search" placeholder="Search players" aria-label="Search players" value="${esc(this._pickQuery || "")}">
+        </div>
+        <div class="picklist">${rows}</div>
+        <div class="row sheetfoot"><small class="grow">${this._chosen.size} chosen</small><button class="pill" data-act="pickdone">Done</button></div>
+      </div>`;
+  }
+
+  _onInput(e) {
+    if (!e.target.classList.contains("search")) return;
+    this._pickQuery = e.target.value;
+    const q = this._pickQuery.toLowerCase();
+    this.shadowRoot.querySelectorAll("[data-pick]").forEach((r) => (r.hidden = !!q && !r.dataset.hay.includes(q)));
   }
 
   // ---- Settings
@@ -513,9 +580,14 @@ class NebulaPanel extends HTMLElement {
   // --------------------------------------------------------------- input
 
   _onClick(e) {
-    const el = e.target.closest("[data-act],[data-tab],[data-room],[data-area-power],[data-toggle],[data-scene],[data-source],[data-jump],[data-power],[data-void-off],[data-void-on]");
+    const el = e.target.closest("[data-act],[data-pick],[data-tab],[data-room],[data-area-power],[data-toggle],[data-scene],[data-source],[data-jump],[data-power],[data-void-off],[data-void-on]");
     if (!el || this._suppressClick) return;
     const d = el.dataset;
+    if (d.pick) {
+      this._chosen.has(d.pick) ? this._chosen.delete(d.pick) : this._chosen.add(d.pick);
+      this._saveChosen();
+      return this._schedule(true);
+    }
     if (d.areaPower) { e.stopPropagation(); return this._areaPower(d.areaPower); }
     if (d.toggle) { e.stopPropagation(); return this._toggle(d.toggle); }
     if (d.tab) { this._tab = d.tab; this._room = null; return this._schedule(true); }
@@ -550,8 +622,10 @@ class NebulaPanel extends HTMLElement {
         if (vol) { this._preMute = vol; return this._setVol(0); }
         return this._setVol(this._preMute || 30);
       case "alloff":
-        return this._players().filter((p) => !["off", "standby", "idle", "unavailable", "unknown"].includes(p.state))
+        return this._visibleSessions().filter((p) => this._isOn(p))
           .forEach((p) => this._call("media_player", "turn_off", p.entity_id));
+      case "pick": this._picking = true; this._pickQuery = ""; return this._schedule(true);
+      case "pickdone": this._picking = false; return this._schedule(true);
       case "code": return this._getCode();
       case "pairlink": return this._pairLink();
       case "pairdone":
@@ -662,10 +736,10 @@ const CSS = `
 .app { --acc: #7C3AED; position: relative; height: 100%; overflow: hidden; font-family: Roboto, system-ui, sans-serif; color: var(--tx); background: var(--bg); -webkit-font-smoothing: antialiased; }
 .app.dark { --bg: radial-gradient(130% 100% at 100% 0%, rgba(76,29,149,.62), rgba(42,20,80,.25) 45%, transparent 70%), #0B0A10;
   --card: rgba(196,181,253,.06); --line: rgba(196,181,253,.16); --tx: #FFFFFF; --sec: #B8B2C9; --lab: #9A93B0; --icon: #C4B5FD;
-  --neu: #3A3550; --neutx: #FFFFFF; --chip: rgba(255,255,255,.08); --chipsel: #FFFFFF; --chipseltx: #0B0A10; --dock: rgba(20,16,30,.82); --track: rgba(196,181,253,.16); --spir: .22; }
+  --neu: #3A3550; --neutx: #FFFFFF; --chip: rgba(255,255,255,.08); --chipsel: #FFFFFF; --chipseltx: #0B0A10; --dock: rgba(20,16,30,.82); --track: rgba(196,181,253,.16); --spir: .22; --sheet: #16131F; --ok: #34D399; }
 .app.light { --bg: radial-gradient(130% 100% at 100% 0%, rgba(167,139,250,.34), rgba(196,181,253,.12) 45%, transparent 70%), #F7F5FC;
   --card: #FFFFFF; --line: rgba(76,29,149,.12); --tx: #16121F; --sec: #5E5873; --lab: #7A7390; --icon: #7C3AED;
-  --neu: #E7E2F3; --neutx: #16121F; --chip: rgba(22,18,31,.06); --chipsel: #16121F; --chipseltx: #FFFFFF; --dock: rgba(255,255,255,.86); --track: rgba(76,29,149,.12); --spir: .16; }
+  --neu: #E7E2F3; --neutx: #16121F; --chip: rgba(22,18,31,.06); --chipsel: #16121F; --chipseltx: #FFFFFF; --dock: rgba(255,255,255,.86); --track: rgba(76,29,149,.12); --spir: .16; --sheet: #FFFFFF; --ok: #059669; }
 .spiral { position: absolute; width: 520px; height: 520px; top: -160px; right: -170px; opacity: var(--spir); pointer-events: none; }
 .narrow .spiral { width: 330px; height: 330px; top: -70px; right: -110px; }
 .main { position: absolute; inset: 0; overflow-y: auto; }
@@ -741,6 +815,23 @@ section { display: flex; flex-direction: column; gap: 10px; }
 .link { font-size: 13px; font-weight: 500; color: var(--icon); }
 .dashed { height: 46px; border-radius: 16px; border: 1px dashed var(--line); display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 14px; font-weight: 500; color: var(--icon); }
 .qrow { display: flex; align-items: center; gap: 12px; height: 52px; text-align: left; } .qrow b { font-size: 15px; font-weight: 400; } .qrow small { font-size: 12px; }
+.grid3 { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
+.ghost.tall { height: 46px; padding: 0 18px; font-size: 15px; font-weight: 500; }
+.scrim { position: fixed; inset: 0; background: rgba(0,0,0,.55); z-index: 10; }
+.sheet { position: fixed; z-index: 11; left: 50%; top: 60px; width: min(520px, calc(100vw - 24px)); transform: translateX(-50%); max-height: calc(100dvh - 120px);
+  display: flex; flex-direction: column; border-radius: 22px; background: var(--sheet); border: 1px solid var(--line); box-shadow: 0 30px 80px rgba(0,0,0,.5); overflow: hidden; }
+.narrow .sheet { top: auto; bottom: 12px; }
+.sheethead { padding: 20px 20px 14px; } .sheethead h2 { margin: 0; font-size: 22px; font-weight: 700; } .gap6 { gap: 6px; }
+.search { margin-top: 8px; height: 42px; border-radius: 21px; border: 0; background: var(--chip); color: var(--tx); padding: 0 16px; font: 14px Roboto, sans-serif; outline: none; }
+.search:focus-visible { outline: 3px solid #A78BFA; }
+.picklist { overflow-y: auto; flex: 1; }
+.pick { width: 100%; min-height: 56px; display: flex; align-items: center; gap: 14px; padding: 8px 16px; border-top: 1px solid var(--line); text-align: left; }
+.pick[hidden] { display: none; }
+.pick b { font-size: 15px; } .pick small { font-size: 12px; overflow-wrap: anywhere; }
+.box { width: 26px; height: 26px; border-radius: 8px; flex: none; display: flex; align-items: center; justify-content: center; border: 2px solid var(--lab); }
+.box.on { background: var(--acc); border-color: var(--acc); color: #FFFFFF; }
+.playing { font-size: 11px; font-weight: 500; letter-spacing: .08em; text-transform: uppercase; color: var(--ok); flex: none; }
+.sheetfoot { padding: 14px 16px; gap: 10px; border-top: 1px solid var(--line); }
 .grid2 { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); }
 .pill { height: 46px; padding: 0 22px; border-radius: 23px; background: var(--acc); color: #FFFFFF; display: inline-flex; align-items: center; justify-content: center; gap: 8px; font-size: 15px; font-weight: 500; }
 .pill.red { background: #DC2626; } .pill.neu { background: var(--neu); color: var(--neutx); } .pill.wide { width: 100%; height: 54px; border-radius: 27px; }
