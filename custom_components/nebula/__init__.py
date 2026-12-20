@@ -54,6 +54,7 @@ from .manager import NebulaManager
 from .pairing import async_get_source_ip, async_lan_host_port, pair_uri
 from .panel import NebulaPanelView, PanelChannel
 from . import spotify_link
+from . import ring_alerts
 from .websocket_api import async_register_websocket
 
 _LOGGER = logging.getLogger(__name__)
@@ -121,6 +122,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         config_entry_id=entry.entry_id, **panel_device_info()
     )
     panel.set_device_id(device.id)
+    entry.async_on_unload(ring_alerts.async_setup(hass, entry, panel))
     _bind_voice(hass, entry, panel, device.id)
 
     entry.async_on_unload(entry.add_update_listener(_async_reload))

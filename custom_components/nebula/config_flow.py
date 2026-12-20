@@ -25,6 +25,7 @@ from .const import (
     CONF_ASSIST_LOCAL_FIRST,
     CONF_ASSIST_PERSONA,
     CONF_PANEL_TOKEN,
+    CONF_RING_TARGETS,
     CONF_SPOTIFY_CLIENT_ID,
     CONF_SPOTIFY_CLIENT_SECRET,
     CONF_WEBAPP_URL,
@@ -222,7 +223,7 @@ class NebulaOptionsFlow(_SetupSteps, OptionsFlow):
         state = {i["id"]: i for i in items}
         return self.async_show_menu(
             step_id="init",
-            menu_options=["checklist", "voice_assist", "spotify", "panels"],
+            menu_options=["checklist", "voice_assist", "spotify", "panels", "ring_alerts"],
             description_placeholders={
                 "progress": f"{done} of {total} done",
                 "assist": state["assist"]["detail"],
@@ -264,6 +265,26 @@ class NebulaOptionsFlow(_SetupSteps, OptionsFlow):
             ): selector.TextSelector(selector.TextSelectorConfig(multiline=True)),
         })
         return self.async_show_form(step_id="voice_assist", data_schema=vol.Schema(schema))
+
+    async def async_step_ring_alerts(self, user_input=None) -> FlowResult:
+        from .ring_alerts import phone_targets
+
+        if user_input is not None:
+            self._opts[CONF_RING_TARGETS] = list(user_input.get(CONF_RING_TARGETS) or [])
+            return await self._done()
+        phones = phone_targets(self.hass)
+        current = [p for p in self._opts.get(CONF_RING_TARGETS, []) if p in phones]
+        return self.async_show_form(
+            step_id="ring_alerts",
+            data_schema=vol.Schema({
+                vol.Optional(CONF_RING_TARGETS, default=current): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=phones, multiple=True, mode=selector.SelectSelectorMode.LIST,
+                    )
+                ),
+            }),
+            description_placeholders={"count": str(len(phones))},
+        )
 
     async def async_step_panels(self, user_input=None) -> FlowResult:
         from . import _async_raise_pairing_notification, _manager_for

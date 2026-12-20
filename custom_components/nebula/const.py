@@ -98,3 +98,6 @@ INTERESTING_DOMAINS = CONTROLLABLE_DOMAINS + (
 )
 
 SIGNAL_CLIENTS_CHANGED = f"{DOMAIN}_clients_changed"
+
+# Companion notify services (e.g. "mobile_app_pixel_8") that get ring alerts.
+CONF_RING_TARGETS = "ring_notify_targets"

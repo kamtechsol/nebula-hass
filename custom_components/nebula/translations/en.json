@@ -132,7 +132,8 @@
           "checklist": "Setup checklist",
           "voice_assist": "Voice & Nebula Assist",
           "spotify": "Spotify",
-          "panels": "Panels & pairing"
+          "panels": "Panels & pairing",
+          "ring_alerts": "Ring alerts on phones"
         }
       },
       "voice_assist": {
@@ -151,6 +152,12 @@
           "assist_local_first": "Lights, music and timers never leave your home. Recommended.",
           "assist_persona": "How Nebula Assist talks."
         }
+      },
+      "ring_alerts": {
+        "title": "Ring alerts on phones",
+        "description": "When an alarm or timer goes off on a Nebula display, these phones get an alert with **Stop** and **Snooze** (or **+1 min**). Tapping it opens Nebula Home. Alerts come through the Home Assistant Companion app, so each phone needs it installed and signed in. Found {count} phone(s).",
+        "data": {"ring_notify_targets": "Phones"},
+        "data_description": {"ring_notify_targets": "Leave all unticked to turn ring alerts off."}
       },
       "panels": {
         "title": "Panels & pairing",
