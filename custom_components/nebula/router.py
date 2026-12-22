@@ -78,6 +78,37 @@ _PHONE = re.compile(
     r"|^(the |this |your )?(screen|display|panel)('s| is) .*\btoo (bright|dark|dim)$",
     re.IGNORECASE,
 )
+# The panel itself (SystemVoice.kt). Left out on purpose: "say that again", "stop listening"
+# and "go to sleep", which said to a phone aren't about the panel.
+_TXT = r"(text|font|letters|words|writing)( size)?"
+_SYSTEM = re.compile(
+    r"^(please |can you |could you )*("
+    r"((turn|switch|shut) (off|on) (the |this |your )?(screen|display)"
+    r"|(turn |switch |shut )?(the |this |your )?(screen|display) (off|(back )?on))"
+    rf"|(make|set|turn) (the |your |this )?{_TXT} (a (bit|little) )?(bigger|larger|smaller|up|down)"
+    rf"|(increase|enlarge|decrease|reduce|shrink|reset|restore) (the |your )?{_TXT}"
+    rf"|(make|set|put) (the |your )?{_TXT} (back )?(to )?(default|normal|medium)"
+    rf"|(the |this )?{_TXT}( is|'s) (way |a bit |a little )?too (small|tiny|big|large)"
+    r"|(change|switch|pick|choose|open|set|edit|show|start|turn on|go to) (the |my |your )?(screen ?saver|clock face)( to .+)?"
+    r"|(use|set|show|switch to|change to|put on) (the |my )?.+ (screen ?saver|clock face)"
+    r"|(un ?)?mute (the |your |my )?(microphone|mic)"
+    r"|(turn|switch|shut) (off|on) (the |your |my )?(microphone|mic)"
+    r"|(turn |switch )(the |your |my )?(microphone|mic) (off|(back )?on)"
+    r"|(restart|reboot) (the |this |your )?(panel|device|display|nebula|yourself)"
+    r"|(check|look) for (a |any |new )*(software |system |app )?updates?"
+    r"|(are there|is there|do you have|any) (an |any |a |new )*(software |system )?updates?( available)?"
+    r"|update (yourself|the panel|nebula|the software|your software)"
+    r"|(what|which) (software |app )?version (are you|is this|is the panel|do you have|of nebula is this)( on| running)?"
+    r"|what('s| is) (your|the panel's) (software |app )?version"
+    r"|what('s| is) your (wi-?fi|wi fi|network)( network)?( name| called)?"
+    r"|(what|which) (wi-?fi|wi fi|network)( network)? (are you|is this|is the panel)( (on|using|connected to))?"
+    r"|what('s| is) (your|the panel's|this panel's) i\.?p\.?( address)?"
+    r"|(play|start|turn on|put on|resume|listen to) (the |my |some )?radio"
+    r"|(like|save|love|favou?rite|heart) (this|the) (song|track)"
+    r"|add (this|the) (song|track) to (my )?(liked songs|likes|favou?rites|library)"
+    r")( please| now)?$",
+    re.IGNORECASE,
+)
 # "how does bluetooth work" is a question about the world, not a panel command.
 _ABOUT = re.compile(
     r"^(how (does|did)|why|explain|who (invented|made)|what (is|does) (bluetooth|blue tooth)"
@@ -147,7 +178,7 @@ def build_vocab(
 def is_panel_command(text: str) -> bool:
     """Brightness / Bluetooth / screen navigation — the panel runs these itself."""
     t = _norm(text).strip().rstrip(".?!")
-    return bool((_PANEL.search(t) or _PHONE.search(t)) and not _ABOUT.search(t))
+    return bool((_PANEL.search(t) or _PHONE.search(t) or _SYSTEM.search(t)) and not _ABOUT.search(t))
 
 
 def route(text: str, vocab: Vocab, command: re.Pattern) -> Route:

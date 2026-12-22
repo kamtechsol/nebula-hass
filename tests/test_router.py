@@ -129,6 +129,8 @@ def test_openai_blacklist():
 
 def main() -> int:
     test_openai_blacklist()
+    test_games_are_panel_commands()
+    test_panel_itself()
     bad = 0
     for text, want in CASES:
         got = router.route(text, VOCAB, COMMAND)
@@ -149,6 +151,19 @@ def test_games_are_panel_commands():
               "I want to play word chain", "can we play a game of 20 questions"]:
         assert router.is_panel_command(t), t
     for t in ["play bohemian rhapsody", "play memory", "let's play a game", "start the timer"]:
+        assert not router.is_panel_command(t), t
+
+
+def test_panel_itself():
+    for t in ["Turn the screen off.", "turn on the display", "screen off", "make the text bigger", "the text is too small",
+              "reset the text size", "change the screensaver", "use the photo screensaver", "set the screensaver to orbit",
+              "mute the microphone", "turn the mic back on", "restart the panel", "check for updates", "are there any updates",
+              "What version are you?", "what’s your wifi", "what wifi are you on", "what's your IP address", "play the radio",
+              "like this song", "add this song to my liked songs"]:
+        assert router.is_panel_command(t), t
+    for t in ["say that again", "stop listening", "go to sleep", "mute the tv", "restart the router", "restart the song",
+              "turn off the screen in the living room", "what's the latest version of ios", "what's the wifi password",
+              "play the radio in the kitchen", "text mom that i'm late", "save this recipe", "turn on the lights"]:
         assert not router.is_panel_command(t), t
 
 
