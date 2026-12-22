@@ -41,9 +41,10 @@ from homeassistant.const import MATCH_ALL
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.helpers import entity_registry as er, intent
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.sun import get_astral_event_date
 from homeassistant.util import dt as dt_util
 
-from . import forecast, multi_intent, search_intent, spotify_transfer, status
+from . import forecast, multi_intent, quick, search_intent, spotify_transfer, status
 from .knowledge_intent import INTENT_KNOWLEDGE
 from .learned import LearnedKnowledge
 from .router import CLOUD, EgressLog, async_vocab, is_openai, is_panel_command, leaks, route
@@ -341,6 +342,12 @@ class NebulaConversationEntity(conversation.ConversationEntity):
             if said is not None:
                 return self._say(user_input, said)
 
+        # 0a') coin flips, dice, a random number, sunrise and sunset (quick.py).
+        # Before the built-in agent, which can take them for a device it doesn't know.
+        said = quick.answer(text, dt_util.now(), self._sun_event)
+        if said is not None:
+            return self._say(user_input, said, query=True)
+
         # 0b) a forecast for a named day or range ("is it gonna rain next week")
         # — the built-in agent would answer with current conditions instead.
         is_weather = bool(_WEATHER.search(text)) and not _NOT_WEATHER.search(text)
@@ -498,6 +505,10 @@ class NebulaConversationEntity(conversation.ConversationEntity):
                 response=resp, conversation_id=user_input.conversation_id
             )
         return self._degraded(user_input)
+
+    def _sun_event(self, name: str, day: date) -> datetime | None:
+        when = get_astral_event_date(self.hass, name, day)
+        return dt_util.as_local(when) if when else None
 
     async def _run_on_panel(
         self, user_input: conversation.ConversationInput, text: str
