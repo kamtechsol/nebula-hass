@@ -25,6 +25,7 @@ from .const import (
     CONF_ASSIST_LOCAL_FIRST,
     CONF_ASSIST_PERSONA,
     CONF_PANEL_TOKEN,
+    CONF_RING_CRITICAL,
     CONF_RING_TARGETS,
     CONF_SPOTIFY_CLIENT_ID,
     CONF_SPOTIFY_CLIENT_SECRET,
@@ -267,13 +268,17 @@ class NebulaOptionsFlow(_SetupSteps, OptionsFlow):
         return self.async_show_form(step_id="voice_assist", data_schema=vol.Schema(schema))
 
     async def async_step_ring_alerts(self, user_input=None) -> FlowResult:
-        from .ring_alerts import phone_targets
+        from . import ring_alerts
 
         if user_input is not None:
             self._opts[CONF_RING_TARGETS] = list(user_input.get(CONF_RING_TARGETS) or [])
+            self._opts[CONF_RING_CRITICAL] = user_input[CONF_RING_CRITICAL]
             return await self._done()
-        phones = phone_targets(self.hass)
-        current = [p for p in self._opts.get(CONF_RING_TARGETS, []) if p in phones]
+        phones = [
+            {"value": p["id"], "label": " · ".join(x for x in (p["name"], p["owner"], p["model"]) if x)}
+            for p in await ring_alerts.phones(self.hass)
+        ]
+        current = [p["value"] for p in phones if p["value"] in self._opts.get(CONF_RING_TARGETS, [])]
         return self.async_show_form(
             step_id="ring_alerts",
             data_schema=vol.Schema({
@@ -282,6 +287,7 @@ class NebulaOptionsFlow(_SetupSteps, OptionsFlow):
                         options=phones, multiple=True, mode=selector.SelectSelectorMode.LIST,
                     )
                 ),
+                vol.Required(CONF_RING_CRITICAL, default=self._opts.get(CONF_RING_CRITICAL, True)): bool,
             }),
             description_placeholders={"count": str(len(phones))},
         )

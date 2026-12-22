@@ -37,6 +37,8 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from .api import async_register_http
 from .const import (
     CONF_PANEL_TOKEN,
+    CONF_RING_CRITICAL,
+    CONF_RING_TARGETS,
     DATA_MANAGER,
     DATA_PANEL,
     DOMAIN,
@@ -125,6 +127,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     entry.async_on_unload(ring_alerts.async_setup(hass, entry, panel))
     _bind_voice(hass, entry, panel, device.id)
 
+    hass.data[DOMAIN][entry.entry_id]["reload_key"] = _reload_key(entry)
     entry.async_on_unload(entry.add_update_listener(_async_reload))
 
     # Nebula OTA delivers updates to the panel / Cosmos UI devices — not a
@@ -185,7 +188,17 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     return unload_ok
 
 
+@callback
+def _reload_key(entry: ConfigEntry) -> tuple:
+    """Everything that needs a reload when it changes. Ring alert settings are read
+    live, so changing them must not drop the panel and the apps."""
+    return dict(entry.data), {k: v for k, v in entry.options.items() if k not in (CONF_RING_TARGETS, CONF_RING_CRITICAL)}
+
+
 async def _async_reload(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    data = hass.data.get(DOMAIN, {}).get(entry.entry_id) or {}
+    if data.get("reload_key") == _reload_key(entry):
+        return
     await hass.config_entries.async_reload(entry.entry_id)
 
 

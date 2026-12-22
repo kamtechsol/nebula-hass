@@ -101,3 +101,5 @@ SIGNAL_CLIENTS_CHANGED = f"{DOMAIN}_clients_changed"
 
 # Companion notify services (e.g. "mobile_app_pixel_8") that get ring alerts.
 CONF_RING_TARGETS = "ring_notify_targets"
+# Ring even when the phone is on silent / Do Not Disturb (iOS critical alert).
+CONF_RING_CRITICAL = "ring_critical"

@@ -21,7 +21,10 @@ import voluptuous as vol
 from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant, callback
 
-from .const import CLIENT_KINDS, DATA_MANAGER, DOMAIN, PAIR_PIN_TTL, PANEL_CALL_DOMAINS
+from . import ring_alerts
+from .const import (
+    CLIENT_KINDS, CONF_RING_CRITICAL, CONF_RING_TARGETS, DATA_MANAGER, DOMAIN, PAIR_PIN_TTL, PANEL_CALL_DOMAINS,
+)
 
 
 def _manager(hass: HomeAssistant):
@@ -46,6 +49,7 @@ def async_register_websocket(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_spotify_unlink)
     websocket_api.async_register_command(hass, ws_setup_status)
     websocket_api.async_register_command(hass, ws_setup_action)
+    websocket_api.async_register_command(hass, ws_alerts)
 
 
 @websocket_api.websocket_command(
@@ -255,3 +259,44 @@ async def ws_setup_action(hass, connection, msg) -> None:
     items = setup_check.checklist(hass, _entry(hass))
     done, total = setup_check.progress(items)
     connection.send_result(msg["id"], {"ok": ok, "items": items, "done": done, "total": total})
+
+
+# --------------------------------------------------------------------------- #
+#  Ring alerts on phones (the app's Settings → Phone alerts page)             #
+# --------------------------------------------------------------------------- #
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "nebula/alerts",
+        vol.Optional("phones"): [str],
+        vol.Optional("critical"): bool,
+        vol.Optional("test"): str,
+    }
+)
+@websocket_api.async_response
+async def ws_alerts(hass, connection, msg) -> None:
+    """Read the ring alert settings; `phones` / `critical` change them first,
+    `test` sends one phone a test alert."""
+    entry = next(iter(hass.config_entries.async_loaded_entries(DOMAIN)), None)
+    if entry is None:
+        connection.send_error(msg["id"], "not_ready", "Nebula not set up")
+        return
+    phones = await ring_alerts.phones(hass)
+    known = {p["id"] for p in phones}
+    if not known.issuperset([*msg.get("phones", []), *([msg["test"]] if "test" in msg else [])]):
+        connection.send_error(msg["id"], "unknown_phone", "That phone isn't in Home Assistant")
+        return
+    changes = {}
+    if "phones" in msg:
+        changes[CONF_RING_TARGETS] = sorted(set(msg["phones"]))
+    if "critical" in msg:
+        changes[CONF_RING_CRITICAL] = msg["critical"]
+    if changes:
+        hass.config_entries.async_update_entry(entry, options={**entry.options, **changes})
+    if "test" in msg:
+        await ring_alerts.async_send_test(hass, entry, [msg["test"]])
+    targets, critical = ring_alerts.settings(entry)
+    connection.send_result(
+        msg["id"], {"phones": [{**p, "on": p["id"] in targets} for p in phones], "critical": critical}
+    )
