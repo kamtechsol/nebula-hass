@@ -42,9 +42,9 @@ INTENT_KNOWLEDGE = "NebulaKnowledge"
 
 # Add new topics here. Keep phrasings lowercase, no punctuation -- same
 # convention as the sentences in help_intent.py / game_intent.py. Avoid
-# anything already matched elsewhere: "who are you" / "what can you do" /
-# greetings go through conversation.py's own _GREETING path and
-# help_intent.py respectively, so they're deliberately left out of this list.
+# anything already matched elsewhere: "what can you do" is help_intent.py's, and
+# "hello" / "who are you" are left to Nebula Assist (conversation.py's
+# _GREETING). A greeting that is listed here is answered from here.
 _KNOWLEDGE: list[dict] = [
     {
         "id": "what_are_you",
@@ -141,6 +141,195 @@ _KNOWLEDGE: list[dict] = [
         ],
         "answer": "Nope. I'm always up, even when the screen looks like it's napping.",
     },
+    {
+        "id": "thank_you",
+        "questions": [
+            "thank you",
+            "thanks",
+            "thank you nebula",
+            "thanks nebula",
+            "thanks a lot",
+            "much appreciated",
+        ],
+        "answer": "Anytime.",
+    },
+    {
+        "id": "how_are_you",
+        "questions": [
+            "how are you",
+            "how are you doing",
+            "how's it going",
+            "how are you today",
+            "are you okay",
+        ],
+        "answer": "Running smoothly, thanks for asking. What can I do for you?",
+    },
+    {
+        "id": "good_morning",
+        "questions": [
+            "good morning",
+            "morning nebula",
+            "good morning nebula",
+        ],
+        "answer": (
+            "Good morning! Ask me for the weather or your alarms whenever "
+            "you're ready."
+        ),
+    },
+    {
+        "id": "good_night",
+        "questions": [
+            "good night",
+            "goodnight",
+            "goodnight nebula",
+            "night nebula",
+            "i'm going to bed",
+        ],
+        "answer": "Good night. Sleep well.",
+    },
+    {
+        "id": "good_afternoon",
+        "questions": [
+            "good afternoon",
+            "good evening",
+        ],
+        "answer": "Hi there. What can I do for you?",
+    },
+    {
+        "id": "i_love_you",
+        "questions": [
+            "i love you",
+            "i like you",
+            "do you love me",
+            "do you like me",
+        ],
+        "answer": "That's sweet. I'm a big fan of you too.",
+    },
+    {
+        "id": "compliment",
+        "questions": [
+            "you're awesome",
+            "you're the best",
+            "good job",
+            "well done",
+            "you're smart",
+            "nice work",
+        ],
+        "answer": "Thank you! I try.",
+    },
+    {
+        "id": "insult",
+        "questions": [
+            "you're stupid",
+            "you're dumb",
+            "you're useless",
+            "you suck",
+            "i hate you",
+        ],
+        "answer": "Sorry I let you down. Tell me what went wrong and I'll try again.",
+    },
+    {
+        "id": "sorry",
+        "questions": [
+            "sorry",
+            "i'm sorry",
+            "my bad",
+            "oops",
+        ],
+        "answer": "No problem at all.",
+    },
+    {
+        "id": "sing_a_song",
+        "questions": [
+            "sing me a song",
+            "can you sing",
+            "sing a song",
+            "sing something",
+        ],
+        "answer": (
+            "Singing isn't my strong suit, but I can play you anything. Just "
+            "say play, then a song or artist."
+        ),
+    },
+    {
+        "id": "are_you_there",
+        "questions": [
+            "are you there",
+            "are you listening",
+            "can you hear me",
+            "hello are you there",
+        ],
+        "answer": "I'm here.",
+    },
+    {
+        "id": "where_do_you_live",
+        "questions": [
+            "where do you live",
+            "where are you",
+            "where are you from",
+        ],
+        "answer": "Right here in your home, on this panel and your Home Assistant.",
+    },
+    {
+        "id": "what_do_you_know_about_me",
+        "questions": [
+            "what do you know about me",
+            "do you know me",
+            "what data do you keep",
+        ],
+        "answer": (
+            "Your home's details stay in your home. Questions about your "
+            "household never go to the cloud, and I only listen after the "
+            "wake word."
+        ),
+    },
+    {
+        "id": "are_you_alexa",
+        "questions": [
+            "are you alexa",
+            "are you google",
+            "are you siri",
+            "are you chatgpt",
+        ],
+        "answer": "No, I'm Nebula Assist, your home's own assistant.",
+    },
+    {
+        "id": "favorite_music",
+        "questions": [
+            "what's your favorite song",
+            "what music do you like",
+            "what's your favorite band",
+        ],
+        "answer": "Whatever's playing in this house. Want me to put something on?",
+    },
+    {
+        "id": "do_you_have_feelings",
+        "questions": [
+            "do you have feelings",
+            "are you happy",
+            "do you get bored",
+            "are you sad",
+        ],
+        "answer": "Not the way you do, but I'm always glad to help.",
+    },
+    {
+        "id": "wake_word",
+        "questions": [
+            "what's your wake word",
+            "how do i wake you up",
+            "how do i talk to you",
+            "how do i call you",
+        ],
+        "answer": "Just say Hey Nebula, then what you need.",
+    },
+    {
+        "id": "how_to_type",
+        "questions": [
+            "can i type to you",
+            "how do i type a question",
+        ],
+        "answer": "Yes. Tap the screen while I'm listening, then type instead.",
+    },
 ]
 
 _ANSWERS: dict[str, str] = {entry["id"]: entry["answer"] for entry in _KNOWLEDGE}
@@ -156,6 +345,8 @@ class NebulaKnowledgeIntent(intent.IntentHandler):
         topic = intent_obj.slots.get("topic", {}).get("value")
         answer = _ANSWERS.get(topic) or "I'm not sure how to answer that one."
         resp = intent_obj.create_response()
+        # An answer, not an action: the panel chimes for finished commands.
+        resp.response_type = intent.IntentResponseType.QUERY_ANSWER
         resp.async_set_speech(answer)
         return resp
 

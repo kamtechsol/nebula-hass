@@ -44,6 +44,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import dt as dt_util
 
 from . import forecast, multi_intent, search_intent, spotify_transfer, status
+from .knowledge_intent import INTENT_KNOWLEDGE
 from .learned import LearnedKnowledge
 from .router import CLOUD, EgressLog, async_vocab, is_openai, is_panel_command, leaks, route
 from .const import (
@@ -355,15 +356,24 @@ class NebulaConversationEntity(conversation.ConversationEntity):
         # smart-home change goes through this agent and never through an LLM.
         local = await self._converse(user_input, BUILTIN_AGENT)
         # The built-in agent answers "hello" itself ("Hello from Home
-        # Assistant.", nothing touched) — greetings belong to Nebula Assist.
+        # Assistant.", nothing touched) — greetings belong to Nebula Assist,
+        # except the ones with their own answer in knowledge_intent.py.
+        known = (
+            local is not None
+            and local.response.intent is not None
+            and local.response.intent.intent_type == INTENT_KNOWLEDGE
+        )
         chit_chat = (
             local is not None
+            and not known
             and _GREETING.search(text)
             and not (local.response.success_results or local.response.failed_results)
         )
         if local is not None and not chit_chat and not self._should_fall_through(local):
             if not self._is_error(local) and _WEATHER.search(text):
                 await self._attach_weather_screen(local)
+            elif known and _GREETING.search(text):
+                _attach_screen(local.response, {"v": 1, "type": "greeting"})
             return local
 
         # 1a) compound commands ("turn on the lights and play jazz"), split
