@@ -50,6 +50,7 @@ from .const import (
     CONF_ASSIST_ENABLED,
     CONF_ASSIST_FALLBACK_AGENT,
     CONF_ASSIST_PERSONA,
+    DATA_PANEL,
     DEFAULT_PERSONA,
     LEGACY_PERSONA_PREFIX,
     DOMAIN,
@@ -331,11 +332,13 @@ class NebulaConversationEntity(conversation.ConversationEntity):
         if play_on is not None:
             return self._say(user_input, play_on)
 
-        # 0a) the panel's own controls (brightness, Bluetooth, screens) — the
-        # panel runs them on-device; answer before the built-in agent can
-        # claim one ("set the brightness to 40%" → "couldn't understand").
+        # 0a) the panel's own controls (brightness, Bluetooth, screens). Said at
+        # the panel, it runs them before HA hears the turn; said to the phone
+        # app or sidebar, pass them on. Before the built-in agent can claim one ("set the brightness to 40%" → "couldn't understand").
         if is_panel_command(text):
-            return self._say(user_input, "That one runs on the panel itself.")
+            said = await self._run_on_panel(user_input, text)
+            if said is not None:
+                return self._say(user_input, said)
 
         # 0b) a forecast for a named day or range ("is it gonna rain next week")
         # — the built-in agent would answer with current conditions instead.
@@ -413,7 +416,7 @@ class NebulaConversationEntity(conversation.ConversationEntity):
             if local is not None and not self._is_error(local) and where.reason == "presence":
                 return local
             if where.reason == "panel":
-                return self._say(user_input, "That one runs on the panel itself.")
+                return self._say(user_input, "I don't know how to do that on the panel yet.")
             return self._say(
                 user_input,
                 "I couldn't answer that here, and I keep questions about your "
@@ -485,6 +488,23 @@ class NebulaConversationEntity(conversation.ConversationEntity):
                 response=resp, conversation_id=user_input.conversation_id
             )
         return self._degraded(user_input)
+
+    async def _run_on_panel(
+        self, user_input: conversation.ConversationInput, text: str
+    ) -> str | None:
+        """Have the panel run one of its own commands; its answer, or None if
+        it's a wording the panel doesn't know (or it already passed on it)."""
+        panel = self.hass.data.get(DOMAIN, {}).get(DATA_PANEL)
+        if panel is None:
+            return "The panel isn't connected right now."
+        if user_input.device_id and user_input.device_id == panel.device_id:
+            return None
+        try:
+            return await panel.run_text(text)
+        except ConnectionError:
+            return "The panel isn't connected right now."
+        except TimeoutError:
+            return "The panel didn't answer. Its app may need an update."
 
     async def _play_query(self, query: str) -> str | None:
         """Search-and-play `query` on this integration's media player."""

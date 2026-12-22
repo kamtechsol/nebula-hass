@@ -71,6 +71,18 @@ _PANEL = re.compile(
     r"(\s+game)?$",
     re.IGNORECASE,
 )
+# "connect to my phone" / "play from my phone" — the panel's Bluetooth (BtVoice.USE).
+_PHONE = re.compile(
+    r"^(please\s+)?(play( (some |my |the )?music)?|listen|(re)?connect|switch to|disconnect)"
+    r"( (to|on|over|through|via|from|with))?( (the|my))? phone$"
+    r"|^(the |this |your )?(screen|display|panel)('s| is) .*\btoo (bright|dark|dim)$",
+    re.IGNORECASE,
+)
+# "how does bluetooth work" is a question about the world, not a panel command.
+_ABOUT = re.compile(
+    r"^(how (does|did)|why|explain|who (invented|made)|what (is|does) (bluetooth|blue tooth)"
+    r"( mean| stand for)?$)", re.IGNORECASE,
+)
 _POSSESSIVE_OWNER = re.compile(r"\b([A-Z][\w-]{2,})'s\b")
 
 
@@ -134,12 +146,13 @@ def build_vocab(
 
 def is_panel_command(text: str) -> bool:
     """Brightness / Bluetooth / screen navigation — the panel runs these itself."""
-    return bool(_PANEL.search(_norm(text).strip().rstrip(".?!")))
+    t = _norm(text).strip().rstrip(".?!")
+    return bool((_PANEL.search(t) or _PHONE.search(t)) and not _ABOUT.search(t))
 
 
 def route(text: str, vocab: Vocab, command: re.Pattern) -> Route:
     t = _norm(text).strip().rstrip(".?!")
-    if _PANEL.search(t):
+    if is_panel_command(text):
         return Route(LOCAL, "panel")
     if vocab.private and (m := vocab.private.search(t)):
         return Route(LOCAL, f"household name {m.group(0)!r}")

@@ -76,6 +76,13 @@ CASES = [
     ("what devices are paired over bluetooth", L),
     ("turn off bluetooth", L),
     ("turn on bluetooth auto connect", L),
+    ("connect to bluetooth", L),
+    ("use bluetooth", L),
+    ("play music on bluetooth", L),
+    ("open bluetooth settings", L),
+    ("play from my phone", L),
+    ("disconnect my phone", L),
+    ("the screen is too dark", L),
     # general knowledge — fine to send
     ("who is kevin hart", C),
     ("what's the capital of france", C),
@@ -100,6 +107,10 @@ CASES = [
     ("open a jar that's stuck", C),
     ("how bright is the sun", C),
     ("what is the brightest star", C),
+    ("how does bluetooth work", C),
+    ("why is it called bluetooth", C),
+    ("who invented bluetooth", C),
+    ("how do i find my phone number", C),
 ]
 
 

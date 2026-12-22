@@ -7,6 +7,7 @@ the integration sends media commands down. Nothing connects *to* the panel.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import secrets
 import time
@@ -19,6 +20,9 @@ from homeassistant.components.http import HomeAssistantView
 from homeassistant.core import HomeAssistant, callback
 
 _LOGGER = logging.getLogger(__name__)
+
+# How long the panel gets to answer a forwarded voice command.
+_REPLY_TIMEOUT = 4
 
 
 def empty_media() -> dict[str, Any]:
@@ -59,6 +63,8 @@ class PanelChannel:
         # with zero config. Kept across reconnects; cleared only if a panel
         # genuinely never connects.
         self._panel_ip: str | None = None
+        self._replies: dict[int, asyncio.Future[str | None]] = {}
+        self._reply_id = 0
 
     def set_token(self, token: str) -> None:
         self._token = token
@@ -68,6 +74,10 @@ class PanelChannel:
         panel on connect so it can scope its Assist pipeline runs to this device
         (needed for timers/alarms and room-aware media intents)."""
         self._device_id = device_id
+
+    @property
+    def device_id(self) -> str | None:
+        return self._device_id
 
     @property
     def connected(self) -> bool:
@@ -100,6 +110,22 @@ class PanelChannel:
             return False
         await self._ws.send_json({"type": "command", "action": action, **fields})
         return True
+
+    async def run_text(self, text: str) -> str | None:
+        """Run a panel command said somewhere else (phone app, sidebar) on the
+        panel. Returns the panel's answer, or None if it isn't one it knows.
+        Raises TimeoutError when it never answers (panel app before 2.2.4),
+        ConnectionError when it's offline or drops."""
+        self._reply_id += 1
+        rid = self._reply_id
+        self._replies[rid] = fut = asyncio.get_running_loop().create_future()
+        try:
+            if not await self.send_command("voice_text", id=rid, text=text):
+                raise ConnectionError("panel offline")
+            async with asyncio.timeout(_REPLY_TIMEOUT):
+                return await fut
+        finally:
+            self._replies.pop(rid, None)
 
     async def handle(self, request: web.Request) -> web.WebSocketResponse:
         if not await self._authorized(request):
@@ -166,6 +192,11 @@ class PanelChannel:
             payload.pop("type", None)
             self._media = {**empty_media(), **payload}
             self._emit({"type": "media", "media": self._media})
+        elif msg.get("type") == "voice_reply":
+            fut = self._replies.get(msg.get("id"))
+            if fut is not None and not fut.done():
+                reply = msg.get("reply")
+                fut.set_result(reply if isinstance(reply, str) and reply else None)
         else:
             # heartbeat / ack / anything else — signal liveness only
             self._emit({"type": "panel_ping"})
