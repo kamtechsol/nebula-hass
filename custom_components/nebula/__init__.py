@@ -404,7 +404,7 @@ def _async_register_services(hass: HomeAssistant) -> None:
         """Send a raw command frame down to the panel over its WebSocket.
 
         `action` picks the panel handler (transport, volume, source, play_query,
-        timer_add, timer_cancel, alarm_add, alarm_cancel, dismiss, …); every
+        timer_add, timer_pause, timer_cancel, alarm_add, alarm_cancel, dismiss, …); every
         other field is passed through as-is. Used by voice automations that used
         to poke the panel through the now-retired HA Companion app.
 

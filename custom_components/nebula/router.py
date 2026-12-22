@@ -105,6 +105,7 @@ _SYSTEM = re.compile(
     r"|what('s| is) (your|the panel's|this panel's) i\.?p\.?( address)?"
     r"|(play|start|turn on|put on|resume|listen to) (the |my |some )?radio"
     r"|(like|save|love|favou?rite|heart) (this|the) (song|track)"
+    r"|(pause|freeze|hold|resume|unpause|continue) ((the|my|that|this|all|both|every)( of)? )*([\w' -]+ )?timers?"
     r"|add (this|the) (song|track) to (my )?(liked songs|likes|favou?rites|library)"
     r")( please| now)?$",
     re.IGNORECASE,

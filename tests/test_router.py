@@ -159,10 +159,12 @@ def test_panel_itself():
               "reset the text size", "change the screensaver", "use the photo screensaver", "set the screensaver to orbit",
               "mute the microphone", "turn the mic back on", "restart the panel", "check for updates", "are there any updates",
               "What version are you?", "what’s your wifi", "what wifi are you on", "what's your IP address", "play the radio",
+              "pause the timer", "Pause my pasta timer.", "resume the timer", "unpause all my timers", "can you pause the timer",
               "like this song", "add this song to my liked songs"]:
         assert router.is_panel_command(t), t
     for t in ["say that again", "stop listening", "go to sleep", "mute the tv", "restart the router", "restart the song",
               "turn off the screen in the living room", "what's the latest version of ios", "what's the wifi password",
+              "pause", "pause the music", "set a timer for 5 minutes", "cancel the timer", "resume the song",
               "play the radio in the kitchen", "text mom that i'm late", "save this recipe", "turn on the lights"]:
         assert not router.is_panel_command(t), t
 

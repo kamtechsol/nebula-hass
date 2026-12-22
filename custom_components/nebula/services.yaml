@@ -25,7 +25,7 @@ panel_command:
       name: Action
       description: >-
         Panel handler to invoke: transport, volume, source, play_query,
-        timer_add, timer_cancel, alarm_add, alarm_cancel, dismiss.
+        timer_add, timer_pause, timer_cancel, alarm_add, alarm_cancel, dismiss.
       required: true
       example: timer_add
       selector:
