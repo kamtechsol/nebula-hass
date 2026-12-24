@@ -6,6 +6,8 @@
         "description": "Finish these to get voice, answers and music working. You can come back to this list any time from **Configure**.\n\n{status}",
         "menu_options": {
           "make_voice": "Create the Nebula voice assistant",
+          "use_speech": "Turn on speech recognition",
+          "need_speech": "Set up speech recognition (Whisper)",
           "make_assist": "Set up Nebula Assist (Gemini)",
           "need_google": "Set up Nebula Assist (Gemini)",
           "spotify": "Link Spotify (optional)",
@@ -51,6 +53,14 @@
           "spotify_client_secret": "Leave blank to keep the saved secret.",
           "unlink": "Panels and the app will need to sign in again."
         }
+      },
+      "use_speech": {
+        "title": "Speech recognition",
+        "description": "Nebula's voice assistant can't understand speech yet. It will use **{stt}**.\n\nIf that's an online service, what you say to Nebula is sent to it. Change it later in Settings → Voice assistants."
+      },
+      "need_speech": {
+        "title": "Speech recognition",
+        "description": "Nebula needs a speech recognition engine to understand what you say. Without one, only typing works.\n\n1. Open [Apps](/config/apps), install **Whisper** and start it. It needs a fairly fast computer; on a small one like a Raspberry Pi 3, run Whisper on another computer instead.\n2. [Add the Wyoming integration](/config/integrations/dashboard/add?domain=wyoming). If Home Assistant already found Whisper, it's waiting in Settings → Devices & services.\n3. Come back and choose this step again.\n\nFor Nebula's own voice, do the same with **Piper**."
       }
     },
     "error": {
@@ -79,6 +89,8 @@
         "description": "Finish these to get voice, answers and music working. You can come back to this list any time from **Configure**.\n\n{status}",
         "menu_options": {
           "make_voice": "Create the Nebula voice assistant",
+          "use_speech": "Turn on speech recognition",
+          "need_speech": "Set up speech recognition (Whisper)",
           "make_assist": "Set up Nebula Assist (Gemini)",
           "need_google": "Set up Nebula Assist (Gemini)",
           "spotify": "Link Spotify (optional)",
@@ -156,8 +168,14 @@
       "ring_alerts": {
         "title": "Ring alerts on phones",
         "description": "When an alarm or timer goes off on a Nebula display, these phones get an alert with **Stop** and **Snooze** (or **+1 min**). Tapping it opens Nebula Home. Alerts come through the Home Assistant Companion app, so each phone needs it installed and signed in. Found {count} phone(s).",
-        "data": {"ring_notify_targets": "Phones", "ring_critical": "Ring in silent mode"},
-        "data_description": {"ring_notify_targets": "Leave all unticked to turn ring alerts off.", "ring_critical": "Alerts sound even when the phone is silenced or in Do Not Disturb. iPhone asks for permission the first time (Critical Alerts)."}
+        "data": {
+          "ring_notify_targets": "Phones",
+          "ring_critical": "Ring in silent mode"
+        },
+        "data_description": {
+          "ring_notify_targets": "Leave all unticked to turn ring alerts off.",
+          "ring_critical": "Alerts sound even when the phone is silenced or in Do Not Disturb. iPhone asks for permission the first time (Critical Alerts)."
+        }
       },
       "panels": {
         "title": "Panels & pairing",
@@ -174,6 +192,14 @@
           "regenerate": "Unlinks every panel.",
           "webapp_url": "For example http://10.0.0.20:5173. Leave blank unless you host the web app yourself."
         }
+      },
+      "use_speech": {
+        "title": "Speech recognition",
+        "description": "Nebula's voice assistant can't understand speech yet. It will use **{stt}**.\n\nIf that's an online service, what you say to Nebula is sent to it. Change it later in Settings → Voice assistants."
+      },
+      "need_speech": {
+        "title": "Speech recognition",
+        "description": "Nebula needs a speech recognition engine to understand what you say. Without one, only typing works.\n\n1. Open [Apps](/config/apps), install **Whisper** and start it. It needs a fairly fast computer; on a small one like a Raspberry Pi 3, run Whisper on another computer instead.\n2. [Add the Wyoming integration](/config/integrations/dashboard/add?domain=wyoming). If Home Assistant already found Whisper, it's waiting in Settings → Devices & services.\n3. Come back and choose this step again.\n\nFor Nebula's own voice, do the same with **Piper**."
       }
     },
     "error": {

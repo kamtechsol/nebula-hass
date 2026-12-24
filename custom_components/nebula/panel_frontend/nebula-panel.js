@@ -113,6 +113,7 @@ class NebulaPanel extends HTMLElement {
   connectedCallback() {
     if (!this._hass) this.shadowRoot.innerHTML = `<style>${CSS}</style><div class="loading">Loading…</div>`;
     this._tick = setInterval(() => this._advanceProgress(), 1000);
+    if (this._setup !== undefined) this._loadSetup(); // back from another page: a step may be done now
   }
   disconnectedCallback() {
     clearInterval(this._tick);
@@ -254,13 +255,14 @@ class NebulaPanel extends HTMLElement {
       <div class="topnav">
         <div class="brand">${GLYPH}<div><b>${home}</b><small>Nebula · panel ${this._panelOnline ? "online" : "offline"}</small></div></div>
         <div class="tabs">${tabs}</div><span class="grow"></span>
+        ${this._stepsLeft() ? `<button class="ghost finish" data-act="setup" aria-label="Finish setup, ${this._leftText()}">${ic("list", 16)}<span>Finish setup</span><i class="count">${this._stepsLeft()}</i></button>` : ""}
         <button class="ghost" data-act="voice">${ic("mic", 16)}Ask Nebula</button>
       </div>
       ${this._tabBody(true)}</div>`;
   }
 
   _phone() {
-    const dock = TABS.map(([id, t, i]) => `<button class="${this._tab === id ? "sel" : ""}" data-tab="${id}">${ic(i, 20)}<span>${t}</span></button>`).join("");
+    const dock = TABS.map(([id, t, i]) => `<button class="${this._tab === id ? "sel" : ""}" data-tab="${id}">${ic(i, 20)}<span>${t}</span>${id === "settings" && this._stepsLeft() ? `<i class="count" aria-label="${this._leftText()}">${this._stepsLeft()}</i>` : ""}</button>`).join("");
     const t = this._media.track || {};
     const mini = this._tab !== "music" && (this._media.playing || t.title)
       ? `<div class="mini" data-tab="music">${this._art(44, 10)}<div class="grow col"><b>${esc(t.title || "Nothing playing")}</b><small>${esc(t.artist || "")}${t.artist ? " · " : ""}${esc(this._media.name || "Nebula")}</small></div>
@@ -307,8 +309,8 @@ class NebulaPanel extends HTMLElement {
     const left = `${this._title(this._greeting(), `${lightsOn} light${lightsOn === 1 ? "" : "s"} on`)}
       ${scenes.length ? `<section><span class="lab">Scenes</span><div class="chips">${scenes.map((s) => `<button class="chip" data-scene="${s.entity_id}">${esc(this._name(s))}</button>`).join("")}</div></section>` : ""}
       <section><span class="lab">Rooms</span><div class="tiles">${tiles || `<p class="sec">No rooms with lights yet. Assign lights to areas in Home Assistant.</p>`}</div></section>`;
-    if (!wide) return `<div class="col gap24">${left}</div>`;
-    return `<div class="split"><div class="col gap24 grow">${left}</div><aside class="side col gap10">${this._sidePlayer()}</aside></div>`;
+    if (!wide) return `<div class="col gap24">${this._welcome()}${left}</div>`;
+    return `${this._welcome()}<div class="split"><div class="col gap24 grow">${left}</div><aside class="side col gap10">${this._sidePlayer()}</aside></div>`;
   }
 
   _art(size, r = 12) {
@@ -551,6 +553,7 @@ class NebulaPanel extends HTMLElement {
       <section class="col gap10"><span class="lab">Nebula</span>
         ${nrow("speaker", "Panel", this._panelOnline ? "Online" : "Offline", 'href="/config/integrations/integration/nebula"')}
         ${nrow("music", "Spotify", sp.linked ? "Linked" : sp.configured ? "Not linked" : "Not set up", 'href="/config/integrations/integration/nebula"')}
+        ${this._setup && !this._stepsLeft() ? `<button class="nrow" data-act="checklist" aria-expanded="${!!this._showSetup}"><span class="ico">${ic("list", 22)}</span><div class="col grow"><b>Setup checklist</b><small>${this._setup.total} of ${this._setup.total} done</small></div><span class="mut">${ic(this._showSetup ? "down" : "chev", 16)}</span></button>` : ""}
         ${nrow("server", "Integration settings", "Devices, options and updates", 'href="/config/integrations/integration/nebula"')}</section>
       <section class="col gap10"><span class="lab">About</span>
         <div class="nrow"><div class="col grow"><b>Home Assistant</b><small>${esc(this._hass.config?.version || "")}</small></div></div>
@@ -575,11 +578,54 @@ class NebulaPanel extends HTMLElement {
     this._setupBusy = null; this._schedule(true);
   }
 
+  _stepsLeft() { return this._setup ? this._setup.total - this._setup.done : 0; }
+  _leftText() { return `${this._stepsLeft()} step${this._stepsLeft() === 1 ? "" : "s"} left`; }
+  _nextStep() { return this._setup?.items.find((i) => i.required && i.state !== "ok"); }
+
+  // Home's banner. "nebula.welcome" in this browser: "open" (setup seen unfinished),
+  // "later" (Not now), "done" (saw it become ready). Never set = nothing to say.
+  _welcome() {
+    const st = this._setup;
+    if (!st) return "";
+    const seen = localStorage.getItem("nebula.welcome");
+    const card = (title, text, buttons, bar = "") => `<section class="card welcome" aria-label="${title}">${MARK}
+      <div class="col grow gap8"><h2>${title}</h2><p>${text}</p>${bar}</div><div class="wbtns">${buttons}</div></section>`;
+    if (!this._stepsLeft()) {
+      if (seen !== "open" && seen !== "later") return "";
+      return card("Nebula is ready", "Try asking: “What time is it?”",
+        `<button class="pill" data-act="welcomepair">Pair a phone or panel</button><button class="link" data-act="welcomedone">Close</button>`);
+    }
+    if (!seen) localStorage.setItem("nebula.welcome", "open");
+    else if (seen !== "open") return "";
+    const next = this._nextStep();
+    return card("Welcome to Nebula", `${st.done} of ${st.total} steps done.${next ? ` Next: <b>${esc(next.title)}</b>` : ""}`,
+      `<button class="pill" data-act="setup">Continue setup</button><button class="link" data-act="welcomelater">Not now</button>`,
+      `<div class="sbar"><div style="width:${Math.round((100 * st.done) / st.total)}%"></div></div>`);
+  }
+
+  _welcomeSet(value) {
+    localStorage.setItem("nebula.welcome", value);
+    this._schedule(true);
+  }
+
+  // Open Settings with this part of it on screen and focused.
+  _openSettings(selector) {
+    this._tab = "settings"; this._room = null;
+    this._schedule(true);
+    requestAnimationFrame(() => {
+      const el = this.shadowRoot.querySelector(selector);
+      const smooth = !matchMedia("(prefers-reduced-motion: reduce)").matches;
+      el?.scrollIntoView({ behavior: smooth ? "smooth" : "auto", block: "center" });
+      (el?.querySelector("a, button") || el)?.focus({ preventScroll: true });
+    });
+  }
+
   _setupCard() {
     const st = this._setup;
-    if (!st || st.done >= st.total) return "";
+    if (!st || (!this._stepsLeft() && !this._showSetup)) return "";
+    const next = this._nextStep();
     const glyph = { ok: "check", missing: "x", attention: "warn", todo: "" };
-    const label = { voice: "Create", assist: "Set up", ota: "Install", spotify: "Link" };
+    const label = { voice: "Create", speech: "Set up", assist: "Set up", ota: "Install", spotify: "Link" };
     const opts = "/config/integrations/integration/nebula";
     const rows = st.items.map((i) => {
       let act = `<small class="sec">Done</small>`;
@@ -588,10 +634,10 @@ class NebulaPanel extends HTMLElement {
         act = i.action === "run" ? `<button class="pill sm" data-setup="${i.id}" ${this._setupBusy ? "disabled" : ""}>${t}</button>`
           : `<a class="pill sm" href="${esc(i.url || opts)}">${t}</a>`;
       }
-      return `<div class="srow"><span class="sg ${i.state}">${glyph[i.state] ? ic(glyph[i.state], 14, 3) : ""}</span>
+      return `<div class="srow ${i === next ? "nextstep" : ""}"><span class="sg ${i.state}">${glyph[i.state] ? ic(glyph[i.state], 14, 3) : ""}</span>
         <div class="col grow"><b>${esc(i.title)}${i.required ? "" : " · optional"}</b><small>${esc(i.detail)}</small></div>${act}</div>`;
     }).join("");
-    return `<section class="card setup"><div class="col gap10 pad16"><div class="row"><b class="grow big">Finish setting up Nebula</b><small class="sec">${st.done} of ${st.total} done</small></div>
+    return `<section class="card setup"><div class="col gap10 pad16"><div class="row"><b class="grow big">${next ? "Finish setting up Nebula" : "Setup checklist"}</b><small class="sec">${st.done} of ${st.total} done</small></div>
       <div class="sbar"><div style="width:${Math.round((100 * st.done) / st.total)}%"></div></div>
       ${this._setupErr ? `<p class="err">${esc(this._setupErr)}</p>` : ""}</div>${rows}</section>`;
   }
@@ -651,7 +697,18 @@ class NebulaPanel extends HTMLElement {
     switch (d.act) {
       case "menu": return this.dispatchEvent(new Event("hass-toggle-menu", { bubbles: true, composed: true }));
       case "back": this._room = null; return this._schedule(true);
-      case "voice": return this._panel("voice_start");
+      case "voice":
+        if (this._panelOnline) return this._panel("voice_start");
+        // No panel to listen: open Home Assistant's own chat, which talks to Nebula.
+        history.pushState(null, "", "/lovelace?conversation=1");
+        return window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));
+      case "setup": return this._openSettings(".setup .nextstep");
+      case "welcomelater": return this._welcomeSet("later");
+      case "welcomedone": return this._welcomeSet("done");
+      case "welcomepair": this._welcomeSet("done"); return this._openSettings("#paircode");
+      case "checklist":
+        this._showSetup = !this._showSetup;
+        return this._showSetup ? this._openSettings(".setup") : this._schedule(true);
       case "playpause": return this._panel("transport", { value: m.playing ? "pause" : "play" });
       case "prev": return this._panel("transport", { value: "prev" });
       case "next": return this._panel("transport", { value: "next" });
@@ -812,7 +869,8 @@ section { display: flex; flex-direction: column; gap: 10px; }
 .chip { height: 44px; padding: 0 18px; border-radius: 22px; background: var(--chip); color: var(--tx); display: inline-flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 500; white-space: nowrap; flex: none; }
 .chip.sel { background: var(--chipsel); color: var(--chipseltx); }
 .ghost { height: 40px; padding: 0 14px; border-radius: 20px; background: var(--card); border: 1px solid var(--line); display: inline-flex; align-items: center; gap: 8px; font-size: 14px; }
-.topnav { display: flex; align-items: center; gap: 14px; position: relative; }
+.topnav { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; position: relative; }
+.topnav .brand { flex: none; } .topnav .grow + .ghost { margin-left: auto; }
 .brand { display: flex; align-items: center; gap: 10px; margin-right: 10px; } .brand b { display: block; font-size: 16px; font-weight: 700; } .brand small { font-size: 12px; }
 .tabs { display: flex; gap: 8px; }
 .split { display: flex; gap: 32px; align-items: flex-start; position: relative; }
@@ -893,12 +951,22 @@ section { display: flex; flex-direction: column; gap: 10px; }
 .qr { display: block; width: 220px; height: 220px; margin: 4px auto 0; border-radius: 12px; image-rendering: pixelated; background: #FFFFFF; }
 .code { text-align: center; font-size: 40px; font-weight: 700; letter-spacing: .2em; margin: 0; font-variant-numeric: tabular-nums; }
 .err { color: #F87171; margin: 0; font-size: 14px; }
-.setup { padding: 0; overflow: hidden; max-width: 760px; } .setup .big { font-size: 18px; font-weight: 700; }
+.setup { padding: 0; gap: 0; overflow: hidden; max-width: 760px; } .setup .big { font-size: 18px; font-weight: 700; }
 .sbar { height: 6px; border-radius: 3px; background: var(--chip); } .sbar div { height: 6px; border-radius: 3px; background: var(--acc); }
 .srow { min-height: 68px; display: flex; align-items: center; gap: 16px; padding: 8px 16px; border-top: 1px solid var(--line); }
-.srow b { font-size: 15px; } .srow small { color: var(--sec); }
+.srow b { font-size: 15px; } .srow small { color: var(--sec); overflow-wrap: anywhere; }
 .sg { width: 24px; height: 24px; border-radius: 12px; flex: none; display: flex; align-items: center; justify-content: center; border: 2px solid var(--sec); }
 .sg.ok { border-color: #4ADE80; color: #4ADE80; } .sg.missing { border-color: #F87171; color: #F87171; } .sg.attention { border-color: #FBBF24; color: #FBBF24; }
+.srow.nextstep { background: color-mix(in srgb, var(--acc) 16%, transparent); }
+.welcome { flex-direction: row; align-items: center; gap: 20px; padding: 20px 24px; position: relative; }
+.welcome > svg { width: 56px; height: 56px; flex: none; } .welcome h2 { margin: 0; font-size: 22px; line-height: 26px; font-weight: 700; }
+.welcome p { margin: 0; font-size: 15px; line-height: 21px; color: var(--sec); } .welcome p b { color: var(--tx); } .welcome .sbar { max-width: 420px; }
+.wbtns { display: flex; align-items: center; gap: 8px; flex: none; } .wbtns .link { height: 44px; padding: 0 14px; font-size: 15px; }
+.narrow .welcome { flex-wrap: wrap; gap: 14px; padding: 18px; } .narrow .welcome > svg { width: 44px; height: 44px; }
+.narrow .wbtns { width: 100%; } .narrow .wbtns .pill { flex: 1; }
+.count { font-style: normal; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; background: var(--acc); color: #FFFFFF; font-size: 12px; line-height: 20px; font-weight: 700; text-align: center; }
+.dock button { position: relative; } .dock .count { position: absolute; top: 3px; left: calc(50% + 5px); min-width: 18px; height: 18px; line-height: 18px; padding: 0 5px; font-size: 11px; }
+button.nrow { width: 100%; text-align: left; }
 .pill.sm { height: 36px; padding: 0 16px; border-radius: 18px; font-size: 14px; text-decoration: none; flex: none; }
 .settings, .roomview { max-width: 720px; }
 .pairwrap { max-width: 440px; margin: 0 auto; padding: 130px 24px 40px; position: relative; }

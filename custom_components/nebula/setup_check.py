@@ -16,6 +16,7 @@ from homeassistant.config_entries import ConfigEntry, ConfigEntryState, ConfigSu
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er, network
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.util import language as language_util
 
 from .const import CONF_SPOTIFY_CLIENT_ID, DEFAULT_PERSONA, DOMAIN
 
@@ -23,6 +24,8 @@ NEBULA_AGENT = "conversation.nebula"
 BUILTIN_AGENT = "conversation.home_assistant"
 GOOGLE = "google_generative_ai_conversation"
 OTA = "nebula_ota"
+OTA_REPO = "https://github.com/kamtechsol/nebula-ota-hass"
+ADD_WYOMING = "/config/integrations/dashboard/add?domain=wyoming"
 HFC_VOICE = "en_US-hfc_female-medium"
 
 OK, MISSING, ATTENTION, TODO = "ok", "missing", "attention", "todo"
@@ -48,6 +51,23 @@ def _pipelines(hass: HomeAssistant) -> list:
 def voice_pipeline(hass: HomeAssistant, agent: str):
     """The first voice assistant that talks to Nebula, or None."""
     return next((p for p in _pipelines(hass) if p.conversation_engine == agent), None)
+
+
+def speech_engine(hass: HomeAssistant) -> str | None:
+    """The speech-to-text engine Nebula would use, or None if there isn't one."""
+    return _pick(hass.states.async_entity_ids("stt"), "whisper", "cloud")
+
+
+def _language(hass: HomeAssistant, domain: str, entity_id: str | None) -> str | None:
+    """HA's language as this engine spells it (Google wants "en-US", Whisper "en")."""
+    if entity_id is None:
+        return None
+    component = hass.data.get("entity_components", {}).get(domain)
+    engine = component.get_entity(entity_id) if component else None
+    found = engine and language_util.matches(
+        hass.config.language, engine.supported_languages, country=hass.config.country
+    )
+    return found[0] if found else hass.config.language
 
 
 def pipeline_choices(hass: HomeAssistant) -> list[dict[str, str]]:
@@ -123,6 +143,22 @@ def checklist(hass: HomeAssistant, entry: ConfigEntry | None) -> list[dict[str, 
         items.append(dict(id="voice", state=MISSING, title="Voice assistant", action="run",
                           detail="No voice assistant uses Nebula yet, so the panel can't hear you"))
 
+    stt = speech_engine(hass)
+    stt_name = (s := hass.states.get(stt)) and s.name if stt else None
+    if p is not None and p.stt_engine:
+        used = hass.states.get(p.stt_engine)
+        items.append(dict(id="speech", state=OK, title="Speech recognition",
+                          detail=f"Uses {used.name if used else p.stt_engine}"))
+    elif stt is None:
+        items.append(dict(id="speech", state=MISSING, title="Speech recognition", action="open", url=ADD_WYOMING,
+                          detail="Nebula can't understand speech yet. Add Whisper through the Wyoming integration"))
+    elif p is not None:
+        items.append(dict(id="speech", state=ATTENTION, title="Speech recognition", action="run",
+                          detail=f"Nebula can't understand speech yet. {stt_name} is ready to use"))
+    else:
+        items.append(dict(id="speech", state=TODO, title="Speech recognition",
+                          detail=f"{stt_name} will be used when you create the voice assistant"))
+
     agents = answer_agents(hass, agent)
     if agents:
         items.append(dict(id="assist", state=OK, title="Nebula Assist",
@@ -135,12 +171,14 @@ def checklist(hass: HomeAssistant, entry: ConfigEntry | None) -> list[dict[str, 
                           url="/config/integrations/dashboard/add?domain=" + GOOGLE,
                           detail="Add the Google Generative AI integration first"))
 
+    hacs = "hacs" in hass.config.components
     if hass.config_entries.async_entries(OTA):
         items.append(dict(id="ota", state=OK, title="Nebula OTA", detail="Panels can get software updates"))
     else:
         items.append(dict(id="ota", state=MISSING, title="Nebula OTA", action="open",
-                          url="/hacs/dashboard",
-                          detail="Install Nebula OTA from HACS so panels can get updates"))
+                          url="/hacs/dashboard" if hacs else "/marketplace",
+                          detail=f"In {'HACS' if hacs else 'the Marketplace, choose Add from link and'} add {OTA_REPO}, "
+                                 "then install and set it up so panels can get updates"))
 
     link = hass.data.get(DOMAIN, {}).get("spotify")
     snap = link.snapshot() if link is not None else {}
@@ -187,7 +225,7 @@ async def async_create_voice(hass: HomeAssistant, agent: str, make_default: bool
     the Nebula agent, Piper (Nebula's own voice) or cloud text-to-speech."""
     from homeassistant.components.assist_pipeline.pipeline import KEY_ASSIST_PIPELINE
 
-    stt = _pick(hass.states.async_entity_ids("stt"), "whisper", "cloud")
+    stt = speech_engine(hass)
     tts = _pick(hass.states.async_entity_ids("tts"), "piper", "cloud")
     lang = hass.config.language
     piper_en = bool(tts and "piper" in tts and lang.startswith("en"))
@@ -198,9 +236,9 @@ async def async_create_voice(hass: HomeAssistant, agent: str, make_default: bool
         "conversation_engine": agent,
         "conversation_language": "*",
         "stt_engine": stt,
-        "stt_language": lang if stt else None,
+        "stt_language": _language(hass, "stt", stt),
         "tts_engine": tts,
-        "tts_language": ("en_US" if piper_en else lang) if tts else None,
+        "tts_language": "en_US" if piper_en else _language(hass, "tts", tts),
         "tts_voice": HFC_VOICE if piper_en else None,
         "wake_word_entity": None,
         "wake_word_id": None,
@@ -208,6 +246,19 @@ async def async_create_voice(hass: HomeAssistant, agent: str, make_default: bool
     if make_default:
         store.async_set_preferred_item(item.id)
     return item
+
+
+async def async_use_speech(hass: HomeAssistant, agent: str) -> bool:
+    """Give Nebula's voice assistant the speech-to-text engine it's missing."""
+    from homeassistant.components.assist_pipeline.pipeline import async_update_pipeline
+
+    pipeline, stt = voice_pipeline(hass, agent), speech_engine(hass)
+    if pipeline is None or stt is None:
+        return False
+    await async_update_pipeline(
+        hass, pipeline, stt_engine=stt, stt_language=_language(hass, "stt", stt)
+    )
+    return True
 
 
 async def async_create_assist(

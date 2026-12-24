@@ -60,6 +60,8 @@ class _SetupSteps:
         menu = []
         if "voice" in todo:
             menu.append("make_voice")
+        if "speech" in todo and todo["speech"]["action"]:
+            menu.append("use_speech" if todo["speech"]["action"] == "run" else "need_speech")
         if "assist" in todo:
             menu.append("make_assist" if todo["assist"]["action"] == "run" else "need_google")
         if "spotify" in todo:
@@ -80,7 +82,7 @@ class _SetupSteps:
                 self.hass, sc.agent_id(self.hass, self._entry_or_none()), user_input["make_default"]
             )
             return await self.async_step_checklist()
-        stt = sc._pick(self.hass.states.async_entity_ids("stt"), "whisper", "cloud")
+        stt = sc.speech_engine(self.hass)
         tts = sc._pick(self.hass.states.async_entity_ids("tts"), "piper", "cloud")
         return self.async_show_form(
             step_id="make_voice",
@@ -89,6 +91,23 @@ class _SetupSteps:
                 "stt": stt or "none (typing only)",
                 "tts": tts or "none (text answers only)",
             },
+        )
+
+    async def async_step_need_speech(self, user_input=None) -> FlowResult:
+        if user_input is not None:
+            return await self.async_step_checklist()
+        return self.async_show_form(step_id="need_speech", data_schema=vol.Schema({}))
+
+    async def async_step_use_speech(self, user_input=None) -> FlowResult:
+        if user_input is not None:
+            await sc.async_use_speech(self.hass, sc.agent_id(self.hass, self._entry_or_none()))
+            return await self.async_step_checklist()
+        stt = sc.speech_engine(self.hass)
+        state = self.hass.states.get(stt) if stt else None
+        return self.async_show_form(
+            step_id="use_speech",
+            data_schema=vol.Schema({}),
+            description_placeholders={"stt": state.name if state else "none"},
         )
 
     async def async_step_need_google(self, user_input=None) -> FlowResult:

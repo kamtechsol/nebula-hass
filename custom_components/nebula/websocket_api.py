@@ -242,7 +242,7 @@ def ws_setup_status(hass, connection, msg) -> None:
 
 
 @websocket_api.websocket_command(
-    {vol.Required("type"): "nebula/setup_action", vol.Required("action"): vol.In(["voice", "assist"])}
+    {vol.Required("type"): "nebula/setup_action", vol.Required("action"): vol.In(["voice", "speech", "assist"])}
 )
 @websocket_api.require_admin
 @websocket_api.async_response
@@ -254,6 +254,8 @@ async def ws_setup_action(hass, connection, msg) -> None:
     if msg["action"] == "voice":
         await setup_check.async_create_voice(hass, setup_check.agent_id(hass, _entry(hass)))
         ok = True
+    elif msg["action"] == "speech":
+        ok = await setup_check.async_use_speech(hass, setup_check.agent_id(hass, _entry(hass)))
     else:
         ok = await setup_check.async_create_assist(hass)
     items = setup_check.checklist(hass, _entry(hass))
