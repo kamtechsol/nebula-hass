@@ -169,6 +169,20 @@ def test_panel_itself():
         assert not router.is_panel_command(t), t
 
 
+def test_cameras():  # the same cases as CameraTest.kt
+    cams = [{"name": n, "doorbell": n == "Front Door"} for n in ("Backyard Camera", "Front Door", "Garage")]
+    for t in ["show the front door", "Show me the front door camera.", "pull up the front door camera", "watch the front door live",
+              "show the backyard", "open the backyard camera", "who’s at the door?", "who is at the front door", "show the doorbell",
+              "close the camera", "hide the live view", "please close the cameras"]:
+        assert router.is_camera_command(t, cams), t
+        assert router.route(t, VOCAB, COMMAND, cams).to == router.LOCAL, t
+        assert not router.is_camera_command(t, []), t
+    for t in ["open the garage", "open the front door", "close the garage", "close the front door", "unlock the front door",
+              "show the kitchen", "turn off the garage", "stop", "show me pictures of paris"]:
+        assert not router.is_camera_command(t, cams), t
+    assert not router.is_camera_command("who's at the door", cams[2:])
+
+
 if __name__ == "__main__":
     sys.exit(main())
 

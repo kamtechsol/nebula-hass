@@ -103,3 +103,5 @@ SIGNAL_CLIENTS_CHANGED = f"{DOMAIN}_clients_changed"
 CONF_RING_TARGETS = "ring_notify_targets"
 # Ring even when the phone is on silent / Do Not Disturb (iOS critical alert).
 CONF_RING_CRITICAL = "ring_critical"
+# Cameras the panels may show (entity ids). Empty = none.
+CONF_CAMERAS = "cameras"

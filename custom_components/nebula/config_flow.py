@@ -24,6 +24,7 @@ from .const import (
     CONF_ASSIST_FALLBACK_AGENT,
     CONF_ASSIST_LOCAL_FIRST,
     CONF_ASSIST_PERSONA,
+    CONF_CAMERAS,
     CONF_PANEL_TOKEN,
     CONF_RING_CRITICAL,
     CONF_RING_TARGETS,
@@ -243,7 +244,7 @@ class NebulaOptionsFlow(_SetupSteps, OptionsFlow):
         state = {i["id"]: i for i in items}
         return self.async_show_menu(
             step_id="init",
-            menu_options=["checklist", "voice_assist", "spotify", "panels", "ring_alerts"],
+            menu_options=["checklist", "voice_assist", "spotify", "panels", "cameras", "ring_alerts"],
             description_placeholders={
                 "progress": f"{done} of {total} done",
                 "assist": state["assist"]["detail"],
@@ -309,6 +310,29 @@ class NebulaOptionsFlow(_SetupSteps, OptionsFlow):
                 vol.Required(CONF_RING_CRITICAL, default=self._opts.get(CONF_RING_CRITICAL, True)): bool,
             }),
             description_placeholders={"count": str(len(phones))},
+        )
+
+    async def async_step_cameras(self, user_input=None) -> FlowResult:
+        from . import cameras
+
+        if user_input is not None:
+            self._opts[CONF_CAMERAS] = list(user_input.get(CONF_CAMERAS) or [])
+            return await self._done()
+        found = cameras.live_cameras(self.hass)
+        # A chosen camera that is missing right now stays chosen.
+        for gone in self._opts.get(CONF_CAMERAS) or []:
+            found.setdefault(gone, gone)
+        return self.async_show_form(
+            step_id="cameras",
+            data_schema=vol.Schema({
+                vol.Optional(CONF_CAMERAS, default=self._opts.get(CONF_CAMERAS) or []): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=[{"value": k, "label": v} for k, v in found.items()],
+                        multiple=True, mode=selector.SelectSelectorMode.LIST,
+                    )
+                ),
+            }),
+            description_placeholders={"count": str(len(found))},
         )
 
     async def async_step_panels(self, user_input=None) -> FlowResult:

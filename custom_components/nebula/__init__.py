@@ -36,6 +36,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
 from .api import async_register_http
 from .const import (
+    CONF_CAMERAS,
     CONF_PANEL_TOKEN,
     CONF_RING_CRITICAL,
     CONF_RING_TARGETS,
@@ -57,6 +58,7 @@ from .pairing import async_get_source_ip, async_lan_host_port, pair_uri
 from .panel import NebulaPanelView, PanelChannel
 from . import spotify_link
 from . import ring_alerts
+from . import cameras
 from .websocket_api import async_register_websocket
 
 _LOGGER = logging.getLogger(__name__)
@@ -103,6 +105,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if not domain_data.get("_http_registered"):
         async_register_http(hass)
         async_register_websocket(hass)
+        cameras.async_register(hass)
         spotify_link.async_register_http(hass)
         _async_register_services(hass)
         game_intent.async_register(hass)
@@ -125,6 +128,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     )
     panel.set_device_id(device.id)
     entry.async_on_unload(ring_alerts.async_setup(hass, entry, panel))
+    entry.async_on_unload(cameras.async_setup(hass, entry))
     _bind_voice(hass, entry, panel, device.id)
 
     hass.data[DOMAIN][entry.entry_id]["reload_key"] = _reload_key(entry)
@@ -190,9 +194,9 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 @callback
 def _reload_key(entry: ConfigEntry) -> tuple:
-    """Everything that needs a reload when it changes. Ring alert settings are read
-    live, so changing them must not drop the panel and the apps."""
-    return dict(entry.data), {k: v for k, v in entry.options.items() if k not in (CONF_RING_TARGETS, CONF_RING_CRITICAL)}
+    """Everything that needs a reload when it changes. Ring alert and camera settings are
+    read live, so changing them must not drop the panel and the apps."""
+    return dict(entry.data), {k: v for k, v in entry.options.items() if k not in (CONF_RING_TARGETS, CONF_RING_CRITICAL, CONF_CAMERAS)}
 
 
 async def _async_reload(hass: HomeAssistant, entry: ConfigEntry) -> None:

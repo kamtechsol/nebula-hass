@@ -145,7 +145,8 @@
           "voice_assist": "Voice & Nebula Assist",
           "spotify": "Spotify",
           "panels": "Panels & pairing",
-          "ring_alerts": "Ring alerts on phones"
+          "ring_alerts": "Ring alerts on phones",
+          "cameras": "Cameras on your panels"
         }
       },
       "voice_assist": {
@@ -200,6 +201,16 @@
       "need_speech": {
         "title": "Speech recognition",
         "description": "Nebula needs a speech recognition engine to understand what you say. Without one, only typing works.\n\n1. Open [Apps](/config/apps), install **Whisper** and start it. It needs a fairly fast computer; on a small one like a Raspberry Pi 3, run Whisper on another computer instead.\n2. [Add the Wyoming integration](/config/integrations/dashboard/add?domain=wyoming). If Home Assistant already found Whisper, it's waiting in Settings → Devices & services.\n3. Come back and choose this step again.\n\nFor Nebula's own voice, do the same with **Piper**."
+      },
+      "cameras": {
+        "title": "Cameras on your panels",
+        "description": "Tick the cameras your Nebula panels may show. Found {count} with live video.\n\nAnyone standing at a panel can watch these cameras, so leave out rooms you'd rather keep private. No video or pictures are saved. Home Assistant keeps the times of doorbell rings and motion for 7 days, for the panels' event list.",
+        "data": {
+          "cameras": "Cameras"
+        },
+        "data_description": {
+          "cameras": "Leave all unticked to show no cameras. New cameras are never added by themselves."
+        }
       }
     },
     "error": {

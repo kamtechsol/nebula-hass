@@ -44,10 +44,10 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.sun import get_astral_event_date
 from homeassistant.util import dt as dt_util
 
-from . import forecast, multi_intent, quick, search_intent, spotify_transfer, status
+from . import cameras, forecast, multi_intent, quick, search_intent, spotify_transfer, status
 from .knowledge_intent import INTENT_KNOWLEDGE
 from .learned import LearnedKnowledge
-from .router import CLOUD, EgressLog, async_vocab, is_openai, is_panel_command, leaks, route
+from .router import CLOUD, EgressLog, async_vocab, is_camera_command, is_openai, is_panel_command, leaks, route
 from .const import (
     CONF_ASSIST_ENABLED,
     CONF_ASSIST_FALLBACK_AGENT,
@@ -337,7 +337,8 @@ class NebulaConversationEntity(conversation.ConversationEntity):
         # 0a) the panel's own controls (brightness, Bluetooth, screens). Said at
         # the panel, it runs them before HA hears the turn; said to the phone
         # app or sidebar, pass them on. Before the built-in agent can claim one ("set the brightness to 40%" → "couldn't understand").
-        if is_panel_command(text):
+        cams = cameras.chosen(self.hass)
+        if is_panel_command(text) or is_camera_command(text, cams):
             said = await self._run_on_panel(user_input, text)
             if said is not None:
                 return self._say(user_input, said)
@@ -427,7 +428,7 @@ class NebulaConversationEntity(conversation.ConversationEntity):
         # 1d) privacy router (router.py): anything about the household — its
         # people, who's home, the live state of its devices — never leaves.
         vocab = await async_vocab(self.hass)
-        where = route(text, vocab, multi_intent.COMMAND)
+        where = route(text, vocab, multi_intent.COMMAND, cams)
         if where.to != CLOUD:
             _LOGGER.debug("Nebula: kept local (%s): %r", where.reason, text)
             if local is not None and not self._is_error(local) and where.reason == "presence":

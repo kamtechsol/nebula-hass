@@ -182,9 +182,45 @@ def is_panel_command(text: str) -> bool:
     return bool((_PANEL.search(t) or _PHONE.search(t) or _SYSTEM.search(t)) and not _ABOUT.search(t))
 
 
-def route(text: str, vocab: Vocab, command: re.Pattern) -> Route:
+# The same wordings as CameraVoice in CameraHub.kt. "open the garage" is a garage door's.
+_CAM_CLOSE = re.compile(
+    r"^(please )?(close|hide|stop|exit|turn off) (the |that |this )?(cameras?|live (view|feed)|(camera |video )?feed|video)$",
+    re.IGNORECASE,
+)
+_CAM_SHOW = re.compile(
+    r"^(please )?(show me|show|let me see|watch|view|display) (the |my )?(?P<cam>.+?)( camera| cam)?( live)?( view| feed| video)?$",
+    re.IGNORECASE,
+)
+_CAM_OPEN = re.compile(
+    r"^(please )?(open up|open|pull up|bring up|go to|switch to) (the |my )?(?P<cam>.+?) (camera|cam|live view|feed)$",
+    re.IGNORECASE,
+)
+_CAM_WHO = re.compile(
+    r"^(who(?:'s| is) (?:at|outside)(?: (?:the |my )?(?:front )?door)?|(?:show me|show|answer) (?:the |my )?door ?bell)$",
+    re.IGNORECASE,
+)
+
+
+def _cam_name(name: str) -> str:
+    return " ".join(re.sub(r"[\W_]+", " ", re.sub(r"\b(camera|cam)\b", " ", _norm(name).lower())).split())
+
+
+def is_camera_command(text: str, cams: list[dict]) -> bool:
+    """A camera the panel can show (cameras.chosen), by name: the panel opens it itself."""
+    if not cams:
+        return False
     t = _norm(text).strip().rstrip(".?!")
-    if is_panel_command(text):
+    if _CAM_CLOSE.match(t):
+        return True
+    if _CAM_WHO.match(t):
+        return any(c["doorbell"] for c in cams)
+    m = _CAM_OPEN.match(t) or _CAM_SHOW.match(t)
+    return bool(m) and [_cam_name(c["name"]) for c in cams].count(_cam_name(m["cam"])) == 1
+
+
+def route(text: str, vocab: Vocab, command: re.Pattern, cams: list[dict] = ()) -> Route:
+    t = _norm(text).strip().rstrip(".?!")
+    if is_panel_command(text) or is_camera_command(text, cams):
         return Route(LOCAL, "panel")
     if vocab.private and (m := vocab.private.search(t)):
         return Route(LOCAL, f"household name {m.group(0)!r}")
