@@ -6,7 +6,8 @@ and whether they're online, plus doorbell and motion alerts, over one subscripti
     {"id": 1, "type": "nebula/cameras"}
         -> {"type": "cameras", "cameras": [{"id", "name", "online", "doorbell", "brand", "battery"}]}   (now, and when it changes)
         -> {"type": "events", "events": [{"at", "id", "name", "kind"}]}   (newest first; now, and when it changes)
-        -> {"type": "alert", "kind": "doorbell" | "motion", "id", "name"}
+        -> {"type": "alert", "kind": "doorbell" | "motion" | "person" | "sound", "id", "name", "at", "late"}
+           ("late": only heard about by asking Ring, up to a minute afterwards)
     {"id": 2, "type": "nebula/cameras/clear_events"}   (empties the list for every panel)
 
     GET /api/nebula/camera_snapshot/<entity_id> -> a JPEG, for battery cameras, which panels
@@ -53,6 +54,8 @@ KEEP = 200  # stored
 SHOW = 50  # sent to a panel
 # A camera watching a busy street reports motion again and again; one line a minute is enough.
 QUIET_S = 60
+# Motion Ring told us about later than this isn't worth interrupting anyone for.
+LATE_S = 90
 _FEED = f"{DOMAIN}_camera_events"
 # Panels ask every 18 seconds; two panels asking at once wake the camera only once.
 SNAP_AGE_S = 15
@@ -77,10 +80,15 @@ def _brand(hass: HomeAssistant, entity_id: str) -> str:
     return re.sub(r"[,\s]+(inc|ltd|llc|corp|gmbh|co)\.?$", "", (device and device.manufacturer) or "", flags=re.I).strip()
 
 
+def _is_visitor(entry: er.RegistryEntry | None) -> bool:
+    """Reolink reports a doorbell press as a "visitor" sensor instead of a doorbell event."""
+    return bool(entry) and entry.domain == "binary_sensor" and entry.translation_key == "visitor"
+
+
 def _has_doorbell(hass: HomeAssistant, entity_id: str) -> bool:
     device_id = _device_id(hass, entity_id)
     return bool(device_id) and any(
-        e.domain == "event" and (e.device_class or e.original_device_class) == "doorbell"
+        (e.domain == "event" and (e.device_class or e.original_device_class) == "doorbell") or _is_visitor(e)
         for e in er.async_entries_for_device(er.async_get(hass), device_id)
     )
 
@@ -125,7 +133,7 @@ def chosen(hass: HomeAssistant) -> list[dict[str, Any]]:
     return sorted(out, key=lambda c: c["name"].lower())
 
 
-def _alert_kind(event: Event) -> str | None:
+def _alert_kind(hass: HomeAssistant, event: Event) -> str | None:
     """"doorbell", "motion" or None for a state change."""
     new, old = event.data.get("new_state"), event.data.get("old_state")
     if new is None or new.state in OFF:
@@ -135,15 +143,18 @@ def _alert_kind(event: Event) -> str | None:
         at = dt_util.parse_datetime(new.state)
         if (old is None or old.state != new.state) and at and (dt_util.utcnow() - at).total_seconds() < FRESH_S:
             return kind
-    if new.domain == "binary_sensor" and kind == "motion" and new.state == "on" and old and old.state == "off":
-        return kind
+    if new.domain == "binary_sensor" and new.state == "on" and old and old.state == "off":
+        if kind == "motion":
+            return kind
+        if _is_visitor(er.async_get(hass).async_get(new.entity_id)):
+            return "doorbell"
     return None
 
 
 def _polled(hass: HomeAssistant, event: Event) -> tuple[str, float] | None:
     """(kind, seconds) from Ring's "last activity" sensor, which Home Assistant asks for once a minute.
 
-    It fills the list in when Ring's instant alerts don't arrive. Too late to alert anyone, and
+    It fills the list in when Ring's instant alerts don't arrive. Too late for a doorbell, fine for motion, and
     "on_demand" (somebody watching live, this panel included) isn't something the camera noticed.
     """
     new = event.data.get("new_state")
@@ -156,7 +167,7 @@ def _polled(hass: HomeAssistant, event: Event) -> tuple[str, float] | None:
 
 
 def _detail(event: Event, kind: str) -> str:
-    """Nest says what it saw: "camera_person", "camera_sound". For the list only."""
+    """Nest says what it saw: "camera_person", "camera_sound"."""
     said = str(event.data["new_state"].attributes.get("event_type") or "")
     return next((k for k in ("person", "sound") if kind == "motion" and k in said), kind)
 
@@ -210,6 +221,7 @@ class Feed:
 def async_setup(hass: HomeAssistant, entry: ConfigEntry) -> CALLBACK_TYPE:
     """Watch the chosen cameras. Returns the function that stops it."""
     last: list[dict[str, Any]] | None = None
+    told: dict[str, float] = {}  # camera -> when its last motion alert was
     if (feed := hass.data.get(_FEED)) is None:
         feed = hass.data[_FEED] = Feed(hass)
         entry.async_create_task(hass, feed.load())
@@ -224,17 +236,26 @@ def async_setup(hass: HomeAssistant, entry: ConfigEntry) -> CALLBACK_TYPE:
             feed.push()
 
     @callback
+    def alert(cam: dict[str, Any], kind: str, at: float, late: bool = False) -> None:
+        """Vivint reports the same motion twice, and a busy street all day: one a minute per camera is enough."""
+        if kind != "doorbell":
+            if abs(at - told.get(cam["id"], 0)) < QUIET_S:
+                return
+            told[cam["id"]] = at
+        async_dispatcher_send(
+            hass, SIGNAL, {"type": "alert", "kind": kind, "id": cam["id"], "name": cam["name"], "at": at, "late": late}
+        )
+
+    @callback
     def on_state(event: Event) -> None:
         entity_id: str = event.data["entity_id"]
         if entity_id.startswith("camera."):
             push_list()
-        elif entity_id.startswith(("event.", "binary_sensor.")) and (kind := _alert_kind(event)):
+        elif entity_id.startswith(("event.", "binary_sensor.")) and (kind := _alert_kind(hass, event)):
             if device_id := _device_id(hass, entity_id):
                 for cam in chosen(hass):
                     if _device_id(hass, cam["id"]) == device_id:
-                        async_dispatcher_send(
-                            hass, SIGNAL, {"type": "alert", "kind": kind, "id": cam["id"], "name": cam["name"]}
-                        )
+                        alert(cam, _detail(event, kind), time.time())
                         feed.add(cam["id"], _detail(event, kind))
         elif entity_id.startswith("sensor."):
             new = event.data.get("new_state")
@@ -245,6 +266,8 @@ def async_setup(hass: HomeAssistant, entry: ConfigEntry) -> CALLBACK_TYPE:
                 for cam in chosen(hass):
                     if _device_id(hass, cam["id"]) == device_id:
                         feed.add(cam["id"], *seen)
+                        if seen[0] == "motion" and time.time() - seen[1] < LATE_S:
+                            alert(cam, *seen, late=True)
 
     async def on_options(_hass: HomeAssistant, _entry: ConfigEntry) -> None:
         push_list()
@@ -322,7 +345,10 @@ class CameraSnapshotView(HomeAssistantView):
         from homeassistant.components.camera import async_get_image
 
         try:
-            return self._jpeg((await async_get_image(hass, entity_id)).content, False)
+            picture = (await async_get_image(hass, entity_id)).content
+            # Other brands' pictures are taken now; Ring's is a frame of its last recording.
+            entry = er.async_get(hass).async_get(entity_id)
+            return self._jpeg(picture, not entry or entry.platform != "ring")
         except Exception:  # noqa: BLE001
             return web.Response(status=HTTPStatus.BAD_GATEWAY)
 

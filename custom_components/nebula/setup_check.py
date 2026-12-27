@@ -18,6 +18,7 @@ from homeassistant.helpers import entity_registry as er, network
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.util import language as language_util
 
+from . import voice_test
 from .const import CONF_SPOTIFY_CLIENT_ID, DEFAULT_PERSONA, DOMAIN
 
 NEBULA_AGENT = "conversation.nebula"
@@ -123,6 +124,29 @@ def spotify_redirect(hass: HomeAssistant) -> str:
     return (base or "https://<your external Home Assistant address>") + "/api/nebula/spotify/callback"
 
 
+def _speech(name: str, test: dict[str, Any] | None) -> dict[str, Any]:
+    """Speech recognition once it's chosen: what the last voice test found, if there was one."""
+    item = dict(id="speech", state=OK, title="Speech recognition", test=True, detail=f"Uses {name}. Not tested yet")
+    if test is None:
+        return item
+    if not test["ok"]:
+        heard = f"It heard “{test['heard']}”" if test["heard"] else "It heard nothing"
+        return item | dict(state=ATTENTION, tested=True, detail=f"{name} didn't understand the test. {heard}")
+    if test["seconds"] > voice_test.SLOW:
+        tip = "A faster computer for Whisper" if "whisper" in name.lower() else "Whisper on a computer at home"
+        return item | dict(tested=True, slow=True,
+                           detail=f"{name} works, but took {test['seconds']:g} seconds. {tip} could be quicker")
+    return item | dict(tested=True, detail=f"{name} works. It took {test['seconds']:g} seconds")
+
+
+def _updates(hass: HomeAssistant) -> str:
+    """Nebula OTA being installed says nothing about it having an update to give."""
+    stores = [d["store"] for d in hass.data.get(OTA, {}).values() if isinstance(d, dict) and "store" in d]
+    if stores and not any(store.builds_for(device) for store in stores for device in store.devices()):
+        return "Installed. No updates loaded yet"
+    return "Panels can get software updates"
+
+
 def checklist(hass: HomeAssistant, entry: ConfigEntry | None) -> list[dict[str, Any]]:
     """Each item: id, state, title, detail, required, action (run | open | None)."""
     agent = agent_id(hass, entry)
@@ -147,8 +171,7 @@ def checklist(hass: HomeAssistant, entry: ConfigEntry | None) -> list[dict[str, 
     stt_name = (s := hass.states.get(stt)) and s.name if stt else None
     if p is not None and p.stt_engine:
         used = hass.states.get(p.stt_engine)
-        items.append(dict(id="speech", state=OK, title="Speech recognition",
-                          detail=f"Uses {used.name if used else p.stt_engine}"))
+        items.append(_speech(used.name if used else p.stt_engine, voice_test.last_result(hass, p.stt_engine)))
     elif stt is None:
         items.append(dict(id="speech", state=MISSING, title="Speech recognition", action="open", url=ADD_WYOMING,
                           detail="Nebula can't understand speech yet. Add Whisper through the Wyoming integration"))
@@ -173,7 +196,7 @@ def checklist(hass: HomeAssistant, entry: ConfigEntry | None) -> list[dict[str, 
 
     hacs = "hacs" in hass.config.components
     if hass.config_entries.async_entries(OTA):
-        items.append(dict(id="ota", state=OK, title="Nebula OTA", detail="Panels can get software updates"))
+        items.append(dict(id="ota", state=OK, title="Nebula OTA", detail=_updates(hass)))
     else:
         items.append(dict(id="ota", state=MISSING, title="Nebula OTA", action="open",
                           url="/hacs/dashboard" if hacs else "/marketplace",
@@ -192,6 +215,9 @@ def checklist(hass: HomeAssistant, entry: ConfigEntry | None) -> list[dict[str, 
     else:
         items.append(dict(id="spotify", state=TODO, required=False, title="Spotify", action="open",
                           detail="Sign in once, play on any panel"))
+    from . import camera_setup
+
+    items.append(camera_setup.step(hass, entry))
     for it in items:
         it.setdefault("required", True)
         it.setdefault("action", None)

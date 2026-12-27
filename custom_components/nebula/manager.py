@@ -40,6 +40,7 @@ from .const import (
     PAIR_PIN_TTL,
     SIGNAL_CLIENTS_CHANGED,
 )
+from .guard import off_limits
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -361,6 +362,8 @@ class NebulaManager:
     def _on_state_event(self, event: Event) -> None:
         new = event.data.get("new_state")
         entity_id = event.data["entity_id"]
+        if off_limits(self.hass, entity_id):
+            return
         payload = {
             "type": "delta",
             "entity": self._entity_dict(new) if new else None,
@@ -401,7 +404,7 @@ class NebulaManager:
         automations: list[dict[str, Any]] = []
 
         for state in self.hass.states.async_all():
-            if state.domain not in INTERESTING_DOMAINS:
+            if state.domain not in INTERESTING_DOMAINS or off_limits(self.hass, state.entity_id):
                 continue
             ent = self._entity_dict(state)
             if state.domain == "scene":
@@ -429,6 +432,8 @@ class NebulaManager:
             "automations": automations,
             "media": self.panel.media if self.panel else {},
             "panel_connected": bool(self.panel and self.panel.connected),
+            # The panel's own media player; its name differs between installs.
+            "player": ent_reg.async_get_entity_id("media_player", DOMAIN, f"{self.entry_id}_media_player"),
             "spotify": self._spotify_snapshot(),
             "ts": dt_util.utcnow().isoformat(),
         }

@@ -44,7 +44,7 @@ def empty_media() -> dict[str, Any]:
         "timers": [],
         "alarms": [],
         "voiceListening": False,
-        "wakeWord": "Hey Jarvis",
+        "wakeWord": "Hey Nebula",
         "ringing": False,
     }
 

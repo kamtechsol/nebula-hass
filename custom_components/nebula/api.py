@@ -3,7 +3,7 @@
 * GET  /api/nebula/snapshot          (HA auth)  - the combined Home/Scenes/Automations picture
 * GET  /api/nebula/clients           (HA auth)  - who is currently connected
 * POST /api/nebula/pair              (no auth)  - exchange a single-use PIN for a long-lived token
-* GET  /api/nebula/pair_qr           (no auth)  - PNG QR of the live pairing code (404 if none)
+* GET  /api/nebula/pair_qr           (signed)   - PNG QR of the live pairing code (404 if none)
 * GET  /api/nebula/pair_confirm      (HA auth)  - browser leg of the panel QR -> HA relay hand-off
 * POST /api/nebula/reminders/sync    (HA auth)  - replace the app-synced reminders batch
 * POST /api/nebula/relay_put/{id}    (HA auth)  - phone: drop a bind_ha payload for a panel to pick up
@@ -175,16 +175,16 @@ class NebulaPairView(HomeAssistantView):
 class NebulaPairQRView(HomeAssistantView):
     """PNG QR of the live pairing code, for the persistent-notification poster.
 
-    Unauthenticated so it renders in an `<img>` inside the notification. It only
-    returns anything while a QR pairing code is actually live (raised on startup
-    when no app has paired, or by the `nebula.pair_code` service); otherwise 404.
-    The code it encodes is single-use and time-limited — same exposure as the
-    number printed next to it.
+    The code in it is worth a full access token, so this needs signing in. An
+    `<img>` can't do that, so the notification and the sidebar page use a signed
+    address (`_qr_path` in __init__.py) that only signed-in people are shown.
+    404 unless a QR pairing code is live (raised on startup when no app has
+    paired, or by the `nebula.pair_code` service).
     """
 
     url = "/api/nebula/pair_qr"
     name = "api:nebula:pair_qr"
-    requires_auth = False
+    requires_auth = True
 
     async def get(self, request: web.Request) -> web.Response:
         hass: HomeAssistant = request.app["hass"]

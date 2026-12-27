@@ -41,24 +41,37 @@ This covers everyone who just wants Nebula working. No Spotify, no custom
 LLM, no persona tweaking — those are all optional and live under
 [Advanced setup](#advanced-setup) below.
 
-**1. Install, via HACS (recommended):**
+**1. Install it**, whichever of these your Home Assistant has:
+
+*With the Marketplace (built into newer versions):*
+
+1. Open **Marketplace** and choose **Add from link**
+2. Paste `https://github.com/kamtechsol/nebula-hass`. The first time, Home Assistant asks you to connect a GitHub account
+3. Install **Nebula**. Setup starts right away, with no restart
+
+*With HACS:*
 
 [![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=kamtechsol&repository=nebula-hass&category=integration)
 
-Click the button above (opens HACS straight to "Add this repository"), or add it by hand:
+1. Use the button above, or HACS → ⋮ → **Custom repositories** and add
+   `https://github.com/kamtechsol/nebula-hass`, category **Integration**
+2. Install **Nebula**, then restart Home Assistant
 
-1. HACS → ⋮ → **Custom repositories**
-2. Add `https://github.com/kamtechsol/nebula-hass`, category **Integration**
-3. Install **Nebula**, restart Home Assistant
-
-**2. Add the integration:** Settings → Devices & Services → **Add Integration**
-→ search **Nebula**. Setup takes no input — this creates the hub, generates a
-panel token, and turns on LAN discovery and local-first Assist immediately.
+**2. Add the integration** (skip this if setup already started): Settings →
+Devices & Services → **Add Integration** → search **Nebula**. It opens a
+checklist of what Nebula needs, with a button for each step it can do for you.
+The same checklist is on the **Nebula** page in the sidebar, where **Test voice**
+checks that speech recognition works and how quick it is.
 
 **3. Pair your panel or the app** — see [Pairing](#pairing) below.
 
-That's it. Everything above works with zero configuration; Advanced setup
-only matters once you want Spotify playback or a different voice/LLM setup.
+**4. Cameras (optional):** on the **Nebula** page in the sidebar, open **Settings → Cameras**. Pick your brand (Ring,
+Google Nest, Vivint and others), follow its steps, choose which cameras panels may show, and test them. Nebula saves no
+video or pictures. Vivint also brings its locks, garage doors and alarm into Home Assistant: Nebula leaves those alone
+until you turn them on under **Settings → Voice assistants → Expose**.
+
+That's it. Advanced setup only matters once you want Spotify playback or a
+different voice.
 
 ### Manual install
 
@@ -101,38 +114,13 @@ the QR now carries the HA link too, so one scan configures both.
 A PIN appears as a notification; enter it in the app under
 *More → Home Assistant → Link*.
 
-**From the app itself (iOS + Android):** the Connect screen's "New code" /
-"Ask Home Assistant for a new code" button POSTs to a webhook instead of
-requiring Developer Tools — add this automation once and it does the same
-thing `nebula.pair_code` does, triggered by the app instead of by hand:
+**From the app itself (iOS + Android):** tap "New code" on the Connect screen.
+The "Pair the Nebula app" notification appears in Home Assistant with a fresh
+code. This works on your home network only and needs no setup. If you added the
+`nebula_pairing_request` automation for an older version, it keeps working; you
+can delete it.
 
-```yaml
-# Settings → Automations → ⋮ → Edit in YAML (or automations.yaml directly)
-alias: Nebula — new pairing notification on request
-description: >-
-  Refreshes the "Pair the Nebula app" notification whenever the Nebula Home
-  app (iOS or Android) asks for a fresh code from its own Connect screen,
-  instead of the person needing to open Developer Tools.
-triggers:
-  - trigger: webhook
-    webhook_id: nebula_pairing_request
-    allowed_methods:
-      - POST
-    local_only: true          # LAN only, same trust model as /api/enroll
-conditions: []
-actions:
-  - action: nebula.pair_code
-mode: single
-```
-
-`webhook_id: nebula_pairing_request` is the value both apps already POST to
-(`http://<host>:<port>/api/webhook/nebula_pairing_request`, no auth needed —
-that's the point) — keep it as-is unless you change it on the app side too.
-No response body is returned; the *result* is the refreshed "Pair the Nebula
-app" notification, same as running the service by hand. `pair_code`'s
-service handler falls back to the household owner when the caller has no
-attributable user (true for a webhook-triggered automation), so this works
-without any extra configuration.
+The QR code is only shown to people signed in to Home Assistant.
 
 ## HTTP surface
 

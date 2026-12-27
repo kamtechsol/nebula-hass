@@ -12,12 +12,14 @@
   "config_flow": true,
   "dependencies": [
     "http",
+    "network",
     "api",
     "websocket_api",
     "zeroconf",
     "intent",
     "conversation",
     "todo",
+    "webhook",
     "persistent_notification",
     "panel_custom"
   ],
@@ -26,5 +28,5 @@
   "iot_class": "local_push",
   "issue_tracker": "https://github.com/kamtechsol/nebula-hass/issues",
   "requirements": ["segno==1.6.1"],
-  "version": "1.19.1"
+  "version": "1.20.0"
 }

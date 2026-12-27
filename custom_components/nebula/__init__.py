@@ -10,11 +10,14 @@ from __future__ import annotations
 import logging
 import secrets
 import socket
+import time
+from datetime import timedelta
 from pathlib import Path
 
 import voluptuous as vol
 
 from homeassistant.components import panel_custom, persistent_notification, zeroconf
+from homeassistant.components.http.auth import async_sign_path
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP, Platform
 from homeassistant.loader import async_get_integration
@@ -36,7 +39,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
 from .api import async_register_http
 from .const import (
-    CONF_CAMERAS,
+    CONF_CAMERAS, CONF_NO_CAMERAS,
     CONF_PANEL_TOKEN,
     CONF_RING_CRITICAL,
     CONF_RING_TARGETS,
@@ -49,7 +52,7 @@ from .const import (
     SIGNAL_CLIENTS_CHANGED,
     ZEROCONF_TYPE,
 )
-from .device import panel_device_info
+from .device import PANEL_DEVICE
 from . import game_intent
 from . import help_intent
 from . import knowledge_intent
@@ -58,7 +61,8 @@ from .pairing import async_get_source_ip, async_lan_host_port, pair_uri
 from .panel import NebulaPanelView, PanelChannel
 from . import spotify_link
 from . import ring_alerts
-from . import cameras
+from . import camera_setup, cameras, guard
+from . import pair_request
 from .websocket_api import async_register_websocket
 
 _LOGGER = logging.getLogger(__name__)
@@ -106,6 +110,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         async_register_http(hass)
         async_register_websocket(hass)
         cameras.async_register(hass)
+        camera_setup.async_register(hass)
         spotify_link.async_register_http(hass)
         _async_register_services(hass)
         game_intent.async_register(hass)
@@ -123,12 +128,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # The panel sends this device_id on every Assist pipeline run so HA's built-in
     # intents (timers/alarms, room-aware media) have a device to resolve against.
     dev_reg = dr.async_get(hass)
-    device = dev_reg.async_get_or_create(
-        config_entry_id=entry.entry_id, **panel_device_info()
-    )
+    device = dev_reg.async_get_or_create(config_entry_id=entry.entry_id, **PANEL_DEVICE)
     panel.set_device_id(device.id)
     entry.async_on_unload(ring_alerts.async_setup(hass, entry, panel))
     entry.async_on_unload(cameras.async_setup(hass, entry))
+    entry.async_on_unload(guard.async_setup(hass))
     _bind_voice(hass, entry, panel, device.id)
 
     hass.data[DOMAIN][entry.entry_id]["reload_key"] = _reload_key(entry)
@@ -146,6 +150,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # Show the pairing QR on first run (until an app has actually paired), and
     # take it down again as soon as one connects.
     await _async_setup_pairing_notification(hass, entry)
+    pair_request.async_setup(
+        hass, entry, DOMAIN, lambda fresh: _async_raise_pairing_notification(hass, regenerate=fresh)
+    )
 
     async def _stop(_event) -> None:
         manager.async_stop()
@@ -196,7 +203,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 def _reload_key(entry: ConfigEntry) -> tuple:
     """Everything that needs a reload when it changes. Ring alert and camera settings are
     read live, so changing them must not drop the panel and the apps."""
-    return dict(entry.data), {k: v for k, v in entry.options.items() if k not in (CONF_RING_TARGETS, CONF_RING_CRITICAL, CONF_CAMERAS)}
+    return dict(entry.data), {k: v for k, v in entry.options.items() if k not in (CONF_RING_TARGETS, CONF_RING_CRITICAL, CONF_CAMERAS, CONF_NO_CAMERAS)}
 
 
 async def _async_reload(hass: HomeAssistant, entry: ConfigEntry) -> None:
@@ -245,6 +252,18 @@ async def _async_has_paired_app(hass: HomeAssistant) -> bool:
     return False
 
 
+@callback
+def _qr_path(hass: HomeAssistant) -> str:
+    """Address of the QR picture that works without signing in, for as long as its code does. The picture holds the
+    code, and the code is worth a full access token, so only someone signed in may be handed this address."""
+    return async_sign_path(
+        hass,
+        f"/api/nebula/pair_qr?t={int(time.time())}",
+        timedelta(seconds=PAIR_CODE_TTL),
+        use_content_user=True,
+    )
+
+
 async def _async_raise_pairing_notification(
     hass: HomeAssistant, *, regenerate: bool = False, owner_id: str | None = None
 ) -> str | None:
@@ -270,11 +289,9 @@ async def _async_raise_pairing_notification(
     host, port = await async_lan_host_port(hass)
     uri = pair_uri(host, port, code, hass.config.location_name)
     mins = PAIR_CODE_TTL // 60
-    from time import time as _time
-
     message = (
         "Open **Nebula Home** on your phone and scan this — no Developer Tools needed.\n\n"
-        f"![Nebula pairing QR](/api/nebula/pair_qr?t={int(_time())})\n\n"
+        f"![Nebula pairing QR]({_qr_path(hass)})\n\n"
         f"Manual code: **{code}**  (valid ~{mins} min · single use)\n\n"
         f"Or tap on the phone: [{uri}]({uri})"
     )
@@ -313,7 +330,7 @@ def _bind_voice(
 ) -> None:
     """Make HA's voice intents work *on the panel*:
 
-    * expose ``media_player.nebula`` to the conversation agent so "play <song>"
+    * expose Nebula's media player to the conversation agent so "play <song>"
       has a target, and
     * register a timer handler for the panel device so HA stops answering
       "this device is not able to set or manage timers/alarms" — timer events
@@ -398,7 +415,7 @@ def _async_register_services(hass: HomeAssistant) -> None:
                 title="Nebula pairing PIN",
                 notification_id="nebula_pair_code",
             )
-        return {"pin": code, "expires_in": PAIR_CODE_TTL}
+        return {"pin": code, "expires_in": PAIR_CODE_TTL, "qr": _qr_path(hass)}
 
     hass.services.async_register(
         DOMAIN,
@@ -516,7 +533,6 @@ async def _async_advertise(hass: HomeAssistant, entry: ConfigEntry) -> None:
             "auth": "pin",           # POST /api/nebula/pair
             "app_path": "/api/websocket",   # then: nebula/subscribe
             "panel_path": "/api/nebula/panel",
-            "pair_qr": "/api/nebula/pair_qr",
             "version": "0.7.0",
         }
         cloud = remote_ui_url(hass)

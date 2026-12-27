@@ -21,7 +21,7 @@ import voluptuous as vol
 from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant, callback
 
-from . import ring_alerts
+from . import guard, ring_alerts, voice_test
 from .const import (
     CLIENT_KINDS, CONF_RING_CRITICAL, CONF_RING_TARGETS, DATA_MANAGER, DOMAIN, PAIR_PIN_TTL, PANEL_CALL_DOMAINS,
 )
@@ -134,6 +134,10 @@ async def ws_call(hass, connection, msg) -> None:
         connection.send_result(msg["id"], {"delivered": ok})
         return
 
+    if guard.blocked(hass, msg.get("target"), data):
+        connection.send_error(msg["id"], "not_allowed", "Turn this device on for voice in Home Assistant first")
+        return
+
     await hass.services.async_call(
         domain,
         msg.get("service") or msg.get("action"),
@@ -242,7 +246,7 @@ def ws_setup_status(hass, connection, msg) -> None:
 
 
 @websocket_api.websocket_command(
-    {vol.Required("type"): "nebula/setup_action", vol.Required("action"): vol.In(["voice", "speech", "assist"])}
+    {vol.Required("type"): "nebula/setup_action", vol.Required("action"): vol.In(["voice", "speech", "assist", "test_voice"])}
 )
 @websocket_api.require_admin
 @websocket_api.async_response
@@ -251,16 +255,24 @@ async def ws_setup_action(hass, connection, msg) -> None:
     answer-only Nebula Assist agent (with recommended settings)."""
     from . import setup_check
 
+    problem = None
     if msg["action"] == "voice":
         await setup_check.async_create_voice(hass, setup_check.agent_id(hass, _entry(hass)))
         ok = True
     elif msg["action"] == "speech":
         ok = await setup_check.async_use_speech(hass, setup_check.agent_id(hass, _entry(hass)))
+    elif msg["action"] == "test_voice":
+        pipeline = setup_check.voice_pipeline(hass, setup_check.agent_id(hass, _entry(hass)))
+        if pipeline is None or not pipeline.stt_engine:
+            problem = "Set up speech recognition first."
+        else:
+            problem = await voice_test.async_test(hass, pipeline)
+        ok = problem is None
     else:
         ok = await setup_check.async_create_assist(hass)
     items = setup_check.checklist(hass, _entry(hass))
     done, total = setup_check.progress(items)
-    connection.send_result(msg["id"], {"ok": ok, "items": items, "done": done, "total": total})
+    connection.send_result(msg["id"], {"ok": ok, "problem": problem, "items": items, "done": done, "total": total})
 
 
 # --------------------------------------------------------------------------- #

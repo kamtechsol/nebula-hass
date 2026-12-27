@@ -51,6 +51,26 @@ def page_matches(page: dict[str, Any], answer: str) -> bool:
     return bool(title) and title in answer.lower()
 
 
+_ASKS_ABOUT = re.compile(
+    r"^\W*(?:who|what)(?:'s|’s|\s+(?:is|are|was|were))\s+|^\W*(?:tell me about|define|describe|look up|search for)\s+",
+    re.IGNORECASE,
+)
+
+
+def _subject(text: str) -> str:
+    words = re.findall(r"\w+", text.lower())
+    return " ".join(words[1:] if words[:1] in (["the"], ["a"], ["an"]) else words)
+
+
+def answers(page: dict[str, Any], question: str) -> bool:
+    """Whether the article's opening really answers the question, with nobody to check it: only "who / what is X" with an
+    article called X. Anything else picked by search alone can be about something different ("what is the capital of
+    Spain" finds an article on capital punishment)."""
+    asked = _ASKS_ABOUT.sub("", question)
+    title = re.sub(r"\s*\(.*?\)", "", page.get("title") or "")
+    return asked != question and bool(title) and _subject(asked) == _subject(title)
+
+
 def extract_answer(page: dict[str, Any]) -> str:
     """The article's first two sentences, as the offline spoken answer."""
     sentences = re.split(r"(?<=[.!?])\s+", (page.get("extract") or "").strip())

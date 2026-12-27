@@ -105,3 +105,5 @@ CONF_RING_TARGETS = "ring_notify_targets"
 CONF_RING_CRITICAL = "ring_critical"
 # Cameras the panels may show (entity ids). Empty = none.
 CONF_CAMERAS = "cameras"
+# bool: the owner said there are none, so setup stops asking.
+CONF_NO_CAMERAS = "no_cameras"

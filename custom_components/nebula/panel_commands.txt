@@ -1,0 +1,701 @@
+# Nebula's on-device commands: everything the panel does itself, without Home Assistant's agent or the cloud.
+#
+# One list, two readers: the panel (DeviceCommands.kt) and Nebula Assist (nebula-hass, router.py). The two copies must be
+# identical; nebula-hass/tests/test_panel_commands.py checks it. Every "say" line is a test.
+#
+#   [id]     the command
+#   group    where it's listed
+#   what     what it does
+#   say      ways to say it, separated by |
+#   not      sentences that look like it and must be left alone
+#   reply    what Nebula answers
+#   voice    spoken = said out loud; chime = shown, with a chime
+#   phone    yes = also from the phone app and the Home Assistant sidebar (sent to the panel); no = only said at the panel
+#   match    the wording, a regular expression for the whole sentence. {WORDS} are filled in from the list below.
+#            Without a match line, the older rules in the file named after "code" decide.
+
+{BIT} = (?:a (?:little|bit|little bit|lot|touch) ?)
+{NUM} = (?:\d{1,3}|zero|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -]five)?|five|ten|fifteen|(?:a |one )?hundred|max|maximum|full|half|halfway|min|minimum|lowest|low|medium|high)
+{PCT} = (?: ?%| percent)?
+{TIME} = (?:(?:(?:\d+|half an|an?|[a-z]+)[ -])+(?:hours?|minutes?|mins?|seconds?|secs?)(?: and (?:a half|(?:\d+|[a-z]+) (?:minutes?|seconds?)))?)
+{SOUND} = (?:music|volume|sound|audio|speaker)
+{SONG} = (?:song|track)
+{TEXT} = (?:text|font|letters|words|writing)(?: size)?
+{WIFI} = (?:wi-?fi|wi fi|wireless|network)
+{PANEL} = (?:panel|device|display|nebula|yourself)
+{THIS} = (?:panel|display|speaker|device|screen)
+{EQ} = (?:equali[sz]er|eq)
+{PRESET} = (?:normal|classical|dance|flat|folk|heavy metal|metal|hip ?-?hop|jazz|pop|rock)
+
+# ---------------------------------------------------------------- volume
+
+[volume_set]
+group: Volume
+what: Sets the volume
+say: volume 40 | set the volume to 30 percent | turn it up to fifty | volume to max | turn the music down to 20 | put the volume at half
+not: set the kitchen volume to 30 | volume of a sphere | turn it to channel 5 | set the thermostat to 70
+reply: Volume 40 percent.
+voice: chime
+phone: no
+match: (?:(?:set|turn|put|change|bring) )?(?:the |your |my )?(?:panel |music |speaker )?volume (?:(?:up|down|back) )?(?:to |at )?({NUM}){PCT}
+match: (?:turn|bring|put) (?:it|this|(?:the |your )?{SOUND}) (?:(?:up|down|back) )?(?:to|at) ({NUM}){PCT}
+
+[volume_up]
+group: Volume
+what: Turns the volume up a step, or two steps for "a lot"
+say: turn it up | louder | turn the volume up a bit | make it a little louder | volume up | turn up the music | I can't hear it
+not: turn up the heat | turn the lights up | turn up the kitchen speaker | hurry up
+reply: Volume 50 percent.
+voice: chime
+phone: no
+match: (?:turn|crank|bring) (?:it|this|(?:the |your )?{SOUND}) (?:back )?up(?: {BIT})?
+match: (?:turn|crank) up (?:it|the {SOUND}|{SOUND})(?: {BIT})?
+match: (?:raise|increase) (?:the |your )?(?:volume|sound)(?: {BIT})?
+match: volume up|(?:make it |play it )?(?:{BIT}|much )?louder|i can(?:'t|not) hear (?:it|you|the music)
+
+[volume_down]
+group: Volume
+what: Turns the volume down a step, or two steps for "a lot"
+say: turn it down | quieter | turn the music down a little | lower the volume | it's too loud | make it a bit quieter
+not: turn down the heat | turn the lights down | sit down
+reply: Volume 30 percent.
+voice: chime
+phone: no
+match: (?:turn|bring) (?:it|this|(?:the |your )?{SOUND}) (?:back )?down(?: {BIT})?
+match: turn down (?:it|the {SOUND}|{SOUND})(?: {BIT})?
+match: (?:lower|decrease|reduce) (?:the |your )?(?:volume|sound)(?: {BIT})?
+match: volume down|(?:make it |play it )?(?:{BIT}|much )?(?:quieter|softer|less loud)
+match: (?:it'?s|it is|this is|that'?s|the music is|the music's|you'?re|you are) (?:way |a bit |a little |much )?too loud
+
+[mute]
+group: Volume
+what: Silences the panel until you say unmute
+say: mute | mute the music | silence | turn the sound off
+not: mute the tv | mute the microphone | mute the kitchen
+reply: Muted.
+voice: chime
+phone: no
+match: (?:mute|silence)(?: it| this| (?:the )?{SOUND})?
+match: (?:turn|switch) (?:off (?:the )?sound|(?:the )?sound off)
+
+[unmute]
+group: Volume
+what: Brings the volume back to where it was
+say: unmute | unmute the music | turn the sound back on
+not: unmute the tv | unmute the microphone
+reply: Volume 40 percent.
+voice: chime
+phone: no
+match: un ?-?mute(?: it| this| (?:the )?{SOUND})?
+match: (?:turn|switch) (?:(?:back )?on (?:the )?sound|(?:the )?sound (?:back )?on)
+
+[volume_get]
+group: Volume
+what: Says how loud the panel is
+say: what's the volume | how loud is the music | what volume are you at
+not: what's the volume on the tv | what's the volume of a cube
+reply: The volume is at 40 percent.
+voice: spoken
+phone: yes
+match: what(?:'s| is) (?:the|your) volume(?: level| at| set to| right now)?
+match: how loud (?:is (?:it|the music|the volume)|are you)
+match: what volume (?:is it|are you)(?: (?:at|on))?
+
+[ring_volume]
+group: Volume
+what: Sets how loud alarms and timers ring
+say: set the alarm volume to 50 | turn the timer volume to 80 percent | set my alarm volume to max
+not: set an alarm for 7 | set the alarm to 7 30
+reply: Alarms and timers will ring at 50 percent.
+voice: spoken
+phone: yes
+match: (?:set|turn|change|put) (?:the |my |your )?(?:alarm|timer|ringer|ring)s? (?:volume|sound|loudness) (?:up |down )?(?:to |at )({NUM}){PCT}
+
+# ---------------------------------------------------------------- playback
+
+[pause]
+group: Playback
+what: Pauses what the panel is playing
+say: pause | pause the music | pause this song
+not: pause the timer | pause the tv | pause the vacuum
+reply: Paused.
+voice: chime
+phone: no
+match: pause(?: it| this| that| (?:the |this |my )?(?:music|{SONG}|radio|playback|album|playlist))?
+
+[resume]
+group: Playback
+what: Carries on playing
+say: resume | play | continue the music | keep playing | play music
+not: resume the timer | play jazz | play some music | continue the pasta timer | play the radio
+reply: Playing.
+voice: chime
+phone: no
+match: (?:play|resume|unpause|continue)(?: it| (?:the |my )?(?:music|{SONG}|playback|playing))?
+match: keep playing|(?:start|resume) playing|start the music(?: again)?
+
+[stop]
+group: Playback
+what: Stops what the panel is playing. While an alarm or timer rings, "stop" stops that instead
+say: stop | stop the music | turn off the music | stop playing
+not: stop the timer | stop listening | stop the vacuum | turn off the tv
+reply: Stopped.
+voice: chime
+phone: no
+match: stop(?: it| that| (?:the |this )?(?:music|{SONG}|radio|playback|playing))?
+match: (?:turn|shut|switch) (?:off (?:the )?(?:music|radio)|(?:the )?(?:music|radio) off)
+
+[next]
+group: Playback
+what: Skips to the next song
+say: next | next song | skip this song | skip | play the next track
+not: what's next on my calendar | next week | skip the intro | skip ad
+reply: Next song.
+voice: chime
+phone: no
+match: (?:(?:go to |play )?(?:the )?next(?: {SONG}| one)|next|skip(?: it| this| that| (?:this |the )?{SONG}| this one)?)
+
+[previous]
+group: Playback
+what: Goes back a song
+say: previous song | go back a song | play the last song | previous
+not: go back | go back home | what was the last song they released
+reply: Previous song.
+voice: chime
+phone: no
+match: (?:(?:go to |play )?(?:the )?(?:previous|last)(?: {SONG}| one)|previous|(?:go |skip )?back (?:a|one) {SONG}|(?:go )?back to the (?:last|previous) {SONG})
+
+[restart_song]
+group: Playback
+what: Starts this song again
+say: start this song over | restart the song | play that again | play it from the beginning | start over
+not: restart | restart the panel | say that again | restart the timer
+reply: From the start.
+voice: chime
+phone: no
+match: (?:start|play) (?:it|this|that|(?:this|the|that) {SONG}) (?:over|again|(?:over )?from the (?:start|beginning|top))
+match: restart (?:this|the|that) {SONG}|start over|(?:from|back to) the (?:start|beginning)
+
+[seek]
+group: Playback
+what: Jumps forward or back inside the song
+say: skip ahead 30 seconds | go back 15 seconds | fast forward a minute | rewind ten seconds | jump forward 2 minutes
+not: skip ahead | set a timer for 30 seconds | go back
+reply: Skipping ahead 30 seconds.
+voice: chime
+phone: no
+match: (?:skip|go|jump|move) (?:ahead|forward|back|backwards?)(?: by)? {TIME}
+match: (?:fast ?-?forward|rewind)(?: (?:it|this|the {SONG}))?(?: by)? {TIME}
+
+[shuffle]
+group: Playback
+what: Turns shuffle on or off
+say: shuffle on | turn off shuffle | shuffle this playlist | stop shuffling
+not: shuffle some jazz | shuffle the cards | play my playlist on shuffle
+reply: Shuffle is on.
+voice: chime
+phone: no
+match: (?:turn |switch )?shuffle (?:mode )?(?:on|off)|(?:turn|switch) (?:on|off) shuffle(?: mode)?
+match: (?:un)?shuffle(?: (?:this|the|my) (?:music|playlist|album|songs|queue))?|(?:stop|start) shuffling
+
+[sleep_timer]
+group: Playback
+what: Stops the music after a while, without ringing
+say: stop the music in 30 minutes | set a sleep timer for an hour | sleep timer 45 minutes | turn off the music in half an hour | set a 20 minute sleep timer
+not: set a timer for 30 minutes | stop the music | turn off the lights in 10 minutes
+reply: The music will stop in 30 minutes.
+voice: spoken
+phone: yes
+match: (?:stop|turn off|pause|end|shut off) (?:the |my )?(?:music|radio|playback|playing|{SONG}s?) (?:in|after) {TIME}
+match: (?:(?:set|start|put on) (?:a |the |my )?)?sleep timer (?:for |to |of |in )?{TIME}
+match: (?:(?:set|start) )?(?:an? )?{TIME} sleep timer
+
+[sleep_timer_cancel]
+group: Playback
+what: Takes the sleep timer off again
+say: cancel the sleep timer | turn off the sleep timer
+not: cancel the timer | cancel my alarm
+reply: Sleep timer off. The music will keep playing.
+voice: spoken
+phone: yes
+match: (?:cancel|stop|turn off|delete|remove|clear) (?:the |my )?sleep timer
+
+[whats_playing]
+group: Playback
+what: Says the song and the artist
+say: what song is this | who sings this | what's playing
+not: what's playing in the kitchen
+reply: This is Paper Lanterns by Night Ferry.
+voice: spoken
+phone: yes
+code: PanelVoice.kt
+
+[like]
+group: Playback
+what: Saves the song to your Liked Songs on Spotify
+say: like this song | save this track | add this song to my liked songs
+not: save this recipe
+reply: Saving Paper Lanterns to your Liked Songs.
+voice: chime
+phone: yes
+match: (?:like|save|love|favorite|favourite|heart) (?:this|the) {SONG}
+match: add (?:this|the) {SONG} to (?:my )?(?:liked songs|likes|favorites|favourites|library)
+
+[lyrics]
+group: Playback
+what: Shows or hides the lyrics
+say: show the lyrics | show me the lyrics to this song | hide the lyrics | lyrics
+not: what are the lyrics to happy birthday
+reply: Looking up the lyrics.
+voice: chime
+phone: yes
+match: (?:(?:show|open|display|bring up|turn on|hide|close|turn off)(?: me)? )?(?:the )?lyrics(?: (?:for|to|of) (?:this|the)(?: {SONG})?)?
+
+[radio]
+group: Playback
+what: Plays the last radio station
+say: play the radio | turn on the radio | listen to the radio
+not: play radio head | play the radio in the kitchen
+reply: Playing your last station.
+voice: chime
+phone: yes
+match: (?:play|start|turn on|put on|resume|listen to) (?:the |my |some )?radio
+
+[radio_station]
+group: Playback
+what: Plays one of your saved radio stations by name. A name that isn't saved is left to Spotify
+say: play the station smooth jazz | tune to smooth jazz | play smooth jazz radio
+not: play the radio | play jazz
+reply: Playing Smooth Jazz.
+voice: chime
+phone: no
+match: (?:play|put on) (?:the )?(?:radio )?station (.+)
+match: tune (?:in )?to (.+)
+match: (?:play|put on) (?!(?:the|my|some|a) (?:radio|station))(.+) (?:radio(?: station)?|station)
+
+# ---------------------------------------------------------------- sound
+
+[eq]
+group: Sound
+what: Turns the equalizer on or off
+say: turn on the equalizer | equalizer off | turn the eq off
+not: open the equalizer
+reply: The equalizer is on.
+voice: spoken
+phone: yes
+match: (?:turn|switch) (?:(?:on|off) (?:the )?{EQ}|(?:the )?{EQ} (?:on|off))|{EQ} (?:on|off)
+
+[eq_preset]
+group: Sound
+what: Picks an equalizer setting: normal, classical, dance, flat, folk, heavy metal, hip hop, jazz, pop or rock
+say: set the equalizer to rock | change the eq to hip hop | use the jazz equalizer
+not: play some rock | set the mood to jazz
+reply: Equalizer set to Rock.
+voice: spoken
+phone: yes
+match: (?:set|change|switch|put) (?:the )?{EQ}(?: preset)? (?:to|on) ({PRESET})
+match: (?:use|turn on|set) (?:the )?({PRESET}) (?:{EQ}|sound)(?: preset)?
+
+[bass]
+group: Sound
+what: More or less bass
+say: more bass | turn the bass up | less bass | turn down the bass | bass boost
+not: play bass guitar | what is a bass
+reply: Bass at 60 percent.
+voice: chime
+phone: yes
+match: (?:more|less|boost the|increase the|reduce the|turn (?:up|down) the) bass|turn the bass (?:up|down)|bass (?:boost|up|down)|(?:add )?(?:some )?more bass
+
+[quality]
+group: Sound
+what: Spotify's sound quality on the panel: normal, high or very high
+say: set the music quality to very high | change the sound quality to normal | set quality to high
+not: what's the air quality | set the camera quality to high
+reply: Sound quality set to very high, from the next song.
+voice: spoken
+phone: yes
+match: (?:set|change|switch|put) (?:the |your )?(?:(?:music|sound|audio|streaming|spotify) )?quality (?:to |on )?(very high|highest|best|maximum|max|high|normal|low|lowest)
+
+[sound_mode]
+group: Sound
+what: Changes the sound mode of the receiver the music plays on
+say: set the receiver to movie mode | change the sound mode to stereo | switch the receiver to music
+not: turn on the receiver | set the receiver volume to 30
+reply: Receiver set to Movie.
+voice: spoken
+phone: no
+match: (?:set|change|switch|put) (?:the )?(?:receiver(?:'s)?(?: sound)?(?: mode)?|sound mode|surround(?: sound)?(?: mode)?) (?:to|in|on) (?!\d)(.+?)(?: mode)?
+
+[comet]
+group: Sound
+what: Turns Comet (playing from an iPhone, iPad or Mac) on or off
+say: turn on Comet | turn off AirPlay | enable airplay | comet off
+not: what is a comet | how does airplay work
+reply: Comet is on. Choose Nebula Cosmos in your phone's AirPlay list.
+voice: spoken
+phone: yes
+match: (?:turn|switch) (?:(?:on|off) (?:comet|air ?play)|(?:comet|air ?play) (?:on|off))|(?:enable|disable) (?:comet|air ?play)|(?:comet|air ?play) (?:on|off)
+
+# ---------------------------------------------------------------- screen
+
+[screen_off]
+group: Screen
+what: Turns the screen off. A tap, "Hey Nebula" or an alarm turns it back on
+say: turn the screen off | turn off the display | screen off | go to sleep
+not: turn off the screen in the living room | turn off the tv
+reply: Screen off. Tap it to turn it back on.
+voice: chime
+phone: yes
+match: (?:turn|switch|shut) off (?:the |this |your )?(?:screen|display)
+match: (?:turn |switch |shut )?(?:the |this |your )?(?:screen|display) off
+here: go to sleep
+
+[screen_on]
+group: Screen
+what: Turns the screen back on
+say: turn the screen back on | turn on the screen | wake up
+not: wake me up at 7
+reply: Screen on.
+voice: chime
+phone: yes
+match: (?:turn|switch) on (?:the |this |your )?(?:screen|display)
+match: (?:turn |switch )?(?:the |this |your )?(?:screen|display) (?:back )?on
+here: wake up
+
+[brightness]
+group: Screen
+what: Screen brightness: up, down, a level, or automatic
+say: dim the screen | set the brightness to 40 percent | the screen is too dark | put the screen on auto brightness
+not: dim the kitchen lights
+reply: Screen brightness set to 40%.
+voice: chime
+phone: yes
+code: PanelVoice.kt
+
+[text_bigger]
+group: Screen
+what: Text one step larger
+say: make the text bigger | increase the text size | the text is too small
+not: text mom that i'm running late
+reply: Text size set to large.
+voice: chime
+phone: yes
+match: (?:make|set|turn) (?:the |your |this )?{TEXT} (?:a (?:bit|little) )?(?:bigger|larger|up)
+match: (?:increase|enlarge) (?:the |your )?{TEXT}|(?:bigger|larger) {TEXT}|{TEXT} (?:bigger|larger|up)
+match: (?:the |this )?{TEXT}(?: is|'s) (?:way |a bit |a little )?too (?:small|tiny)
+
+[text_smaller]
+group: Screen
+what: Text one step smaller
+say: make the text smaller | smaller text | the text is too big
+reply: Text size set to small.
+voice: chime
+phone: yes
+match: (?:make|set|turn) (?:the |your |this )?{TEXT} (?:a (?:bit|little) )?(?:smaller|down)
+match: (?:decrease|reduce|shrink) (?:the |your )?{TEXT}|smaller {TEXT}|{TEXT} (?:smaller|down)
+match: (?:the |this )?{TEXT}(?: is|'s) (?:way |a bit |a little )?too (?:big|large)
+
+[text_default]
+group: Screen
+what: Text back to its normal size
+say: reset the text size | set the text size to normal
+reply: Text size set to medium.
+voice: chime
+phone: yes
+match: (?:reset|restore) (?:the |your )?{TEXT}|(?:make|set|put) (?:the |your )?{TEXT} (?:back )?(?:to )?(?:default|normal|medium)|(?:default|normal|medium) {TEXT}
+
+[saver_start]
+group: Screen
+what: Goes to the clock
+say: start the screensaver | show the screensaver
+reply: Here you go.
+voice: chime
+phone: yes
+match: (?:show|start|turn on|go to) (?:the |my )?screen ?saver
+
+[saver]
+group: Screen
+what: Changes the screensaver, by name or from a list
+say: change the screensaver | use the photo screensaver | set the screen saver to orbit
+reply: Screensaver set to Orbit.
+voice: chime
+phone: yes
+match: (?:change|switch|pick|choose|open|set|edit) (?:the |my |your )?(?:screen ?saver|clock face)(?: (?:to|to the) (.+))?
+match: (?:use|set|show|switch to|change to|put on) (?!(?:the|my|your) (?:screen ?saver|clock face))(?:the |my )?(.+?) (?:screen ?saver|clock face)
+
+[open_screen]
+group: Screen
+what: Opens a screen: music, timers, alarms, weather, cameras, shopping list, settings, Wi-Fi, text size, updates and more
+say: open settings | show my timers | go to the weather | open wifi settings | open the voice settings | show the alarm sounds
+not: open the garage | show me a picture of a cat
+reply: Opening settings.
+voice: chime
+phone: yes
+code: PanelVoice.kt
+
+[home]
+group: Screen
+what: Back to the home screen
+say: go home | go back | close this
+reply: Going home.
+voice: chime
+phone: yes
+code: PanelVoice.kt
+
+[games]
+group: Screen
+what: Starts a game by name
+say: play memory match | let's play word chain | start star tap
+reply: Starting Memory Match.
+voice: chime
+phone: yes
+code: PanelVoice.kt
+
+[cameras]
+group: Screen
+what: Shows a camera live, by its name, or closes it
+say: show me the front door camera | who's at the door | close the camera
+reply: Here's the camera.
+voice: chime
+phone: yes
+code: CameraHub.kt
+
+# ---------------------------------------------------------------- timers and lists
+
+[timers]
+group: Timers and alarms
+what: Sets, names, pauses, extends, checks and cancels timers
+say: set a timer for 10 minutes | pause the timer | add 5 minutes to the timer | how much time is left
+reply: Timer set for 10 minutes.
+voice: chime
+phone: no
+code: TimerVoice.kt
+
+[timer_pause]
+group: Timers and alarms
+what: Pauses or resumes a timer, also from the phone
+say: pause my pasta timer | resume the timer | unpause all my timers
+not: resume the song
+reply: Timer paused. About 4 minutes left.
+voice: chime
+phone: yes
+code: TimerVoice.kt
+
+[alarms]
+group: Timers and alarms
+what: Sets, checks, snoozes and cancels alarms
+say: set an alarm for 7 am | wake me up at 6 30 | what alarms do I have | snooze
+reply: Alarm set for 7:00 AM.
+voice: chime
+phone: no
+code: TimerVoice.kt
+
+[shopping]
+group: Lists
+what: Adds to, reads and clears the shopping list
+say: add milk to my shopping list | what's on my shopping list
+reply: Added milk.
+voice: spoken
+phone: no
+code: ShoppingVoice.kt
+
+# ---------------------------------------------------------------- bluetooth
+
+[bluetooth]
+group: Bluetooth
+what: Connects, pairs, disconnects and forgets devices, and says what's connected
+say: connect my phone | turn off bluetooth | pair a new device | what's connected to bluetooth
+not: how does bluetooth work
+reply: Connecting to your phone.
+voice: chime
+phone: no
+code: BtVoice.kt
+
+# ---------------------------------------------------------------- alerts
+
+[doorbell_alerts]
+group: Alerts
+what: Shows the camera when the doorbell rings, or stops doing that
+say: turn off doorbell alerts | turn on the doorbell notifications | disable doorbell popups
+not: turn on the doorbell light
+reply: Doorbell alerts are off.
+voice: spoken
+phone: yes
+match: (?:(?:turn|switch) (?:on|off)|enable|disable) (?:the )?door ?bell (?:alerts?|notifications?|pop ?-?ups?)
+match: (?:turn|switch) (?:the )?door ?bell (?:alerts?|notifications?|pop ?-?ups?) (?:on|off)
+
+[doorbell_chime]
+group: Alerts
+what: The panel's doorbell sound
+say: turn off the doorbell sound | mute the doorbell | turn the doorbell chime on
+reply: The doorbell sound is off.
+voice: spoken
+phone: yes
+match: (?:(?:turn|switch) (?:on|off)|enable|disable) (?:the )?door ?bell (?:chime|sound)
+match: (?:turn|switch) (?:the )?door ?bell (?:chime|sound) (?:on|off)|(?:un)?mute (?:the )?door ?bell
+
+[motion_alerts]
+group: Alerts
+what: Banners when a camera sees movement
+say: turn off motion alerts | turn on camera notifications | disable the motion alerts
+not: turn off the motion sensor
+reply: Motion alerts are off.
+voice: spoken
+phone: yes
+match: (?:(?:turn|switch) (?:on|off)|enable|disable) (?:the )?(?:motion|camera|camera motion) (?:alerts?|notifications?|banners?)
+match: (?:turn|switch) (?:the )?(?:motion|camera|camera motion) (?:alerts?|notifications?|banners?) (?:on|off)
+
+# ---------------------------------------------------------------- the panel itself
+
+[mic_off]
+group: This display
+what: Turns the microphone off. Only the button on top turns it back on
+say: mute the microphone | turn off the mic | stop listening
+reply: Microphone off. Press the top button to turn it back on.
+voice: chime
+phone: yes
+match: mute (?:the |your |my )?(?:microphone|mic)|(?:turn|switch|shut) off (?:the |your |my )?(?:microphone|mic)|(?:turn |switch )(?:the |your |my )?(?:microphone|mic) off
+here: stop listening(?: to (?:me|us))?
+
+[mic_on]
+group: This display
+what: Says how to turn the microphone back on
+say: unmute the microphone | turn the mic back on
+reply: The microphone is off. Press the panel's top button to turn it on.
+voice: spoken
+phone: yes
+match: un ?mute (?:the |your |my )?(?:microphone|mic)|(?:turn|switch) on (?:the |your |my )?(?:microphone|mic)|(?:turn |switch )(?:the |your |my )?(?:microphone|mic) (?:back )?on
+here: start listening
+
+[restart]
+group: This display
+what: Restarts the panel, after you say yes
+say: restart the panel | restart yourself
+not: restart the router | restart
+reply: Restart the panel? Say yes or no.
+voice: spoken
+phone: yes
+match: (?:restart|reboot) (?:the |this |your )?{PANEL}
+here: reboot
+
+[power_off]
+group: This display
+what: Turns the panel off completely, after you say yes. Only the button on top turns it back on
+say: power off | shut down the panel | turn yourself off | shut yourself down
+not: power off the tv | turn off the lights | shut down the pc
+reply: Turn the panel off? Only its top button turns it back on. Say yes or no.
+voice: spoken
+phone: no
+match: (?:power|shut) (?:off|down)(?: (?:the |this |your )?(?:panel|yourself|nebula))?|turn off (?:the |this )?(?:panel|yourself|nebula)|(?:turn|shut|power) (?:yourself|(?:the|this) panel) (?:off|down)
+
+[factory_reset]
+group: This display
+what: Never done by voice. Says where to do it
+say: factory reset | reset the panel | erase everything
+not: reset the text size | reset the timer
+reply: I don't erase anything by voice. Use Settings on the panel for that.
+voice: spoken
+phone: yes
+match: (?:do a |start a )?factory reset(?: (?:the |this )?{PANEL})?|(?:reset|erase|wipe) (?:(?:the |this )?{PANEL}|everything)
+
+[updates]
+group: This display
+what: Checks for a software update
+say: check for updates | are there any updates | are you up to date
+not: what's the latest version of ios
+reply: Checking for updates.
+voice: chime
+phone: yes
+match: (?:check|look) for (?:a |any |new )*(?:software |system |app )?updates?
+match: (?:are there|is there|do you have|any) (?:an |any |a |new )*(?:software |system )?updates?(?: available)?
+match: (?:are you|is the panel) up to date|update (?:yourself|the panel|nebula|the software|your software)
+
+[version]
+group: This display
+what: Says the version and both build numbers
+say: what version are you | what's your version | what build is this | what's the Nebula Assist build number
+not: what's the latest version of ios
+reply: Nebula 2.2.10, build 224. Nebula Assist is build 29.
+voice: spoken
+phone: yes
+match: (?:what|which) (?:software |app )?(?:version|build)(?: number)? (?:are you|is this|is the panel|do you have|of nebula is this)(?: on| running)?
+match: what(?:'s| is) (?:your|the panel's|the|nebula's) (?:software |app |nebula assist )?(?:version|build)(?: number)?
+
+[name]
+group: This display
+what: Says the name the panel shows in Spotify and AirPlay
+say: what is this display called | what's the name of this speaker | what's this panel's name
+not: what's your name | what's this song called
+reply: This display is called Nebula Cosmos DEV 22047.
+voice: spoken
+phone: yes
+match: what(?:'s| is) (?:this|the) {THIS}(?:(?:'s)? name| called)|what(?:'s| is) the name of (?:this|the) {THIS}
+
+[serial]
+group: This display
+what: Says the serial number and the model
+say: what's your serial number | what model is this display | what model are you
+reply: I'm a Nebula Cosmos 5 Dev, serial number DEV 22047.
+voice: spoken
+phone: yes
+match: what(?:'s| is) (?:your|the|this {THIS}'s|the {THIS}'s) (?:serial|model)(?: number)?|(?:what|which) model (?:are you|is (?:this|the)(?: {THIS})?)
+
+[wifi]
+group: This display
+what: Says the Wi-Fi network
+say: what's your wifi | which network are you connected to | are you connected to the internet
+not: what's the wifi password
+reply: I'm on the Wi-Fi network Home.
+voice: spoken
+phone: yes
+match: what(?:'s| is) (?:your|the|this) {WIFI}(?: network)?(?: name| called)?|(?:what|which) {WIFI}(?: network)? (?:are you|are we|is this|is the panel)(?: (?:on|using|connected to))?
+match: are you (?:connected to|on) (?:the )?(?:{WIFI}|internet|online)
+
+[ip]
+group: This display
+what: Says the panel's network address
+say: what's your ip address | what is your ip
+reply: My address is 192.0.2.10.
+voice: spoken
+phone: yes
+match: what(?:'s| is) (?:your|the panel's|this panel's) i\.?p\.?(?: address)?
+
+[time]
+group: This display
+what: Says the time
+say: what time is it | what's the time | tell me the time
+not: what time is it in tokyo | what time is my alarm
+reply: It's 2:30 PM.
+voice: spoken
+phone: no
+match: what time is it(?: right now| now)?|what(?:'s| is) the time(?: right now| now)?|(?:tell me|do you have|have you got) the time
+
+[date]
+group: This display
+what: Says the day and the date
+say: what's the date | what day is it | what's today's date
+not: what's the date of easter | what day is christmas
+reply: It's Sunday, December 27.
+voice: spoken
+phone: no
+match: what(?:'s| is) (?:the date(?: today)?|today's date|today)|what day (?:of the week )?is (?:it|today)(?: today)?
+
+[repeat]
+group: This display
+what: Says the last answer again
+say: say that again | what did you say | repeat that
+not: repeat this song | what did you say to mom
+reply: The last answer, again.
+voice: spoken
+phone: no
+match: what did you (?:just )?say|(?:say|tell me) (?:that|it) (?:again|one more time)|repeat (?:that|yourself|what you said)|come again|i (?:didn't|did not) (?:hear|catch) (?:that|you)
+
+[never_mind]
+group: This display
+what: Closes the voice card without doing anything
+say: never mind | forget it | cancel
+not: cancel the timer | forget my phone | cancel my alarm
+reply: Okay.
+voice: chime
+phone: no
+match: never ?mind|forget (?:it|about it)|cancel(?: that| it)?|nothing

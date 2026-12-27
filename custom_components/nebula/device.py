@@ -14,12 +14,13 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from .const import DOMAIN
 
 PANEL_DEVICE_ID = "panel"
+PANEL_DEVICE = {
+    "identifiers": {(DOMAIN, PANEL_DEVICE_ID)},
+    "name": "Nebula Panel",
+    "manufacturer": "Nebula",
+    "model": "Voice Panel",
+}
 
 
 def panel_device_info() -> DeviceInfo:
-    return DeviceInfo(
-        identifiers={(DOMAIN, PANEL_DEVICE_ID)},
-        name="Nebula Panel",
-        manufacturer="Nebula",
-        model="Voice Panel",
-    )
+    return DeviceInfo(**PANEL_DEVICE)

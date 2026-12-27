@@ -5,7 +5,7 @@ question goes out, `route()` decides — from Home Assistant's own registry, not
 from phrasing — whether it is about the household:
 
 * **local** — it names a household member (person entities, HA users, the
-  owner in a possessive area/device name like "Kam's Bedroom"), a private zone
+  owner in a possessive area/device name like "Sam's Bedroom"), a private zone
   or the home's location name; it asks who is home; or it asks about the state
   of a device/area in this home ("is the box fan on"). These never leave: the
   LLM couldn't see the state anyway and would only guess.
@@ -26,6 +26,7 @@ check it against a labelled set without Home Assistant.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 import re
 import time
 
@@ -62,6 +63,8 @@ _PANEL = re.compile(
     r"player|playback|shopping list|shopping|games|game hub|twenty questions|20 questions|word chain|"
     r"memory match|nebula says|simon says|tic[- ]?tac[- ]?toe|star tap|"
     r"apps|app drawer|timers?|alarms?|reminders|equalizer|eq|radio|weather|forecast|about|"
+    r"wi-?fi|wi-?fi settings|network|text size|software updates?|updates?|voice|voice settings|microphone|microphone tuning|"
+    r"alarm sounds?|ring sounds?|timer sounds?|room volume|control cent(er|re) settings|comet|airplay|spotify account|"
     r"home assistant|system health|hub status|status|home|home screen|dashboard|main screen)"
     r"(\s+(screen|page|menu|app))?$"
     r"|^(please\s+)?(go (back )?home|go back|close (this|that|it)|exit)$"
@@ -78,36 +81,72 @@ _PHONE = re.compile(
     r"|^(the |this |your )?(screen|display|panel)('s| is) .*\btoo (bright|dark|dim)$",
     re.IGNORECASE,
 )
-# The panel itself (SystemVoice.kt). Left out on purpose: "say that again", "stop listening"
-# and "go to sleep", which said to a phone aren't about the panel.
-_TXT = r"(text|font|letters|words|writing)( size)?"
-_SYSTEM = re.compile(
-    r"^(please |can you |could you )*("
-    r"((turn|switch|shut) (off|on) (the |this |your )?(screen|display)"
-    r"|(turn |switch |shut )?(the |this |your )?(screen|display) (off|(back )?on))"
-    rf"|(make|set|turn) (the |your |this )?{_TXT} (a (bit|little) )?(bigger|larger|smaller|up|down)"
-    rf"|(increase|enlarge|decrease|reduce|shrink|reset|restore) (the |your )?{_TXT}"
-    rf"|(make|set|put) (the |your )?{_TXT} (back )?(to )?(default|normal|medium)"
-    rf"|(the |this )?{_TXT}( is|'s) (way |a bit |a little )?too (small|tiny|big|large)"
-    r"|(change|switch|pick|choose|open|set|edit|show|start|turn on|go to) (the |my |your )?(screen ?saver|clock face)( to .+)?"
-    r"|(use|set|show|switch to|change to|put on) (the |my )?.+ (screen ?saver|clock face)"
-    r"|(un ?)?mute (the |your |my )?(microphone|mic)"
-    r"|(turn|switch|shut) (off|on) (the |your |my )?(microphone|mic)"
-    r"|(turn |switch )(the |your |my )?(microphone|mic) (off|(back )?on)"
-    r"|(restart|reboot) (the |this |your )?(panel|device|display|nebula|yourself)"
-    r"|(check|look) for (a |any |new )*(software |system |app )?updates?"
-    r"|(are there|is there|do you have|any) (an |any |a |new )*(software |system )?updates?( available)?"
-    r"|update (yourself|the panel|nebula|the software|your software)"
-    r"|(what|which) (software |app )?version (are you|is this|is the panel|do you have|of nebula is this)( on| running)?"
-    r"|what('s| is) (your|the panel's) (software |app )?version"
-    r"|what('s| is) your (wi-?fi|wi fi|network)( network)?( name| called)?"
-    r"|(what|which) (wi-?fi|wi fi|network)( network)? (are you|is this|is the panel)( (on|using|connected to))?"
-    r"|what('s| is) (your|the panel's|this panel's) i\.?p\.?( address)?"
-    r"|(play|start|turn on|put on|resume|listen to) (the |my |some )?radio"
-    r"|(like|save|love|favou?rite|heart) (this|the) (song|track)"
-    r"|(pause|freeze|hold|resume|unpause|continue) ((the|my|that|this|all|both|every)( of)? )*([\w' -]+ )?timers?"
-    r"|add (this|the) (song|track) to (my )?(liked songs|likes|favou?rites|library)"
-    r")( please| now)?$",
+
+
+@dataclass(frozen=True)
+class PanelCommand:
+    """One entry of panel_commands.txt, the list the panel itself reads too."""
+
+    id: str
+    fields: dict[str, str]
+    match: re.Pattern | None
+    # Wordings only taken at the panel: "go to sleep" said to a phone isn't about the panel.
+    here: re.Pattern | None
+
+    @property
+    def phone(self) -> bool:
+        return self.fields.get("phone") == "yes"
+
+    def examples(self, key: str) -> list[str]:
+        return [e.strip() for e in self.fields.get(key, "").split("|") if e.strip()]
+
+
+_POLITE = r"(?:please |can you |could you )*"
+
+
+def load_panel_commands(text: str) -> list[PanelCommand]:
+    words: dict[str, str] = {}
+    out: list[PanelCommand] = []
+    fields: dict[str, str] = {}
+    rules: dict[str, list[str]] = {}
+
+    def fill(rule: str) -> str:
+        for name, value in words.items():
+            rule = rule.replace(name, value)
+        return rule
+
+    def pattern(kind: str) -> re.Pattern | None:
+        found = "|".join(rules.get(kind, []))
+        return re.compile(rf"^{_POLITE}(?:{found})(?: please| now)?$", re.IGNORECASE) if found else None
+
+    def close() -> None:
+        if fields:
+            out.append(PanelCommand(fields["id"], dict(fields), pattern("match"), pattern("here")))
+
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("{"):
+            name, value = line.split(" = ", 1)
+            words[name] = value
+        elif line.startswith("["):
+            close()
+            fields, rules = {"id": line[1:-1]}, {}
+        else:
+            key, value = line.split(":", 1)
+            if key in ("match", "here"):
+                rules.setdefault(key, []).append(fill(value.strip()))
+            else:
+                fields[key] = value.strip()
+    close()
+    return out
+
+
+PANEL_COMMANDS = load_panel_commands((Path(__file__).parent / "panel_commands.txt").read_text(encoding="utf-8"))
+_ON_PANEL = [c.match for c in PANEL_COMMANDS if c.phone and c.match]
+_TIMER_PAUSE = re.compile(
+    rf"^{_POLITE}(pause|freeze|hold|resume|unpause|continue) ((the|my|that|this|all|both|every)( of)? )*([\w' -]+ )?timers?( please| now)?$",
     re.IGNORECASE,
 )
 # "how does bluetooth work" is a question about the world, not a panel command.
@@ -161,14 +200,14 @@ def build_vocab(
         if name and name.lower() not in _GENERIC:
             private.add(name)
     for name in people:
-        # First names too ("Kameron Smith" → "Kameron").
+        # First names too ("Samuel Smith" → "Samuel").
         first = _norm(name).split()[0] if name.split() else ""
         if first[:1].isupper() and first.lower() not in _GENERIC:
             private.add(first)
     home: set[str] = set()
     for name in home_names:
         name = _norm(name).strip()
-        # The owner in "Kam's Bedroom" is a household member's name.
+        # The owner in "Sam's Bedroom" is a household member's name.
         private.update(m.group(1) for m in _POSSESSIVE_OWNER.finditer(name)
                        if m.group(1).lower() not in _GENERIC)
         if name and name.lower() not in _GENERIC:
@@ -179,7 +218,9 @@ def build_vocab(
 def is_panel_command(text: str) -> bool:
     """Brightness / Bluetooth / screen navigation — the panel runs these itself."""
     t = _norm(text).strip().rstrip(".?!")
-    return bool((_PANEL.search(t) or _PHONE.search(t) or _SYSTEM.search(t)) and not _ABOUT.search(t))
+    if _ABOUT.search(t):
+        return False
+    return bool(_PANEL.search(t) or _PHONE.search(t) or _TIMER_PAUSE.search(t) or any(r.search(t) for r in _ON_PANEL))
 
 
 # The same wordings as CameraVoice in CameraHub.kt. "open the garage" is a garage door's.

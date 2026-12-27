@@ -51,6 +51,8 @@ const ICONS = {
   radio: '<rect x="3" y="8" width="18" height="12" rx="2"/><path d="M7 8l10-5"/><circle cx="15" cy="14" r="2.5"/><path d="M6 13h4M6 16h4"/>',
   bt: '<path d="M7 7l10 10-5 4V3l5 4L7 17"/>',
   x: '<path d="M6 6l12 12M18 6L6 18"/>',
+  cam: '<rect x="3" y="7" width="12" height="10" rx="2"/><path d="M15 11l6-3v8l-6-3"/>',
+  star: '<path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9-5.2-2.8-5.2 2.8 1-5.9L3.5 9.7l5.9-.8z" fill="currentColor"/>',
   warn: '<path d="M12 7v6M12 17h0"/>',
 };
 
@@ -68,7 +70,6 @@ const SPOT = `<svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24"
 const TABS = [["home", "Home", "home"], ["music", "Music", "music"], ["sessions", "Sessions", "tv"], ["settings", "Settings", "gear"]];
 const SOURCE_NAME = { spotify: "Spotify", bluetooth: "Bluetooth", radio: "Radio" };
 const SOURCE_SUB = { spotify: "Spotify Connect", bluetooth: "Bluetooth", radio: "Radio" };
-const NEBULA_PLAYER = "media_player.nebula";
 const CONTROLLABLE = ["light", "switch", "fan", "input_boolean"];
 const fmt = (ms) => {
   const s = Math.max(0, Math.round(ms / 1000));
@@ -114,11 +115,13 @@ class NebulaPanel extends HTMLElement {
     if (!this._hass) this.shadowRoot.innerHTML = `<style>${CSS}</style><div class="loading">Loading…</div>`;
     this._tick = setInterval(() => this._advanceProgress(), 1000);
     if (this._setup !== undefined) this._loadSetup(); // back from another page: a step may be done now
+    if (this._cam) this._camLoad();
   }
   disconnectedCallback() {
     clearInterval(this._tick);
     this._unsub?.then((u) => u()).catch(() => {});
     this._unsub = null;
+    this._camStop();
   }
 
   _init() {
@@ -127,6 +130,7 @@ class NebulaPanel extends HTMLElement {
     if (q.get("session") && q.get("pin")) {
       this._pair = { session: q.get("session"), pin: q.get("pin"), name: q.get("name") || "Nebula panel", state: "ask" };
     }
+    if (q.has("cameras")) { this._tab = "settings"; this._camOpen(); } // the panel's "Add cameras" QR
     this._unsub = this._hass.connection
       .subscribeMessage((ev) => this._onEvent(ev), {
         type: "nebula/subscribe", client: "app", name: `${this._hass.user?.name || "Someone"} · Home Assistant`,
@@ -219,9 +223,14 @@ class NebulaPanel extends HTMLElement {
     if (saved && this._hass.states[saved]) return saved;
     return this._hass.states["media_player.the_void"] ? "media_player.the_void" : null;
   }
+  // Nebula's own player. Its name differs between installs, so it's looked up.
+  _ownPlayer() {
+    return Object.keys(this._hass.entities || {}).find((id) => id.startsWith("media_player.") && this._hass.entities[id].platform === "nebula") || "media_player.nebula";
+  }
   _players() {
+    const own = this._ownPlayer();
     return Object.values(this._hass.states)
-      .filter((e) => e.entity_id.startsWith("media_player.") && e.entity_id !== NEBULA_PLAYER && e.state !== "unavailable")
+      .filter((e) => e.entity_id.startsWith("media_player.") && e.entity_id !== own && e.state !== "unavailable")
       .sort((a, b) => this._name(a).localeCompare(this._name(b)));
   }
   _pos() {
@@ -237,7 +246,7 @@ class NebulaPanel extends HTMLElement {
     const scroll = root.querySelector(".main")?.scrollTop || 0;
     let body;
     if (this._pair) body = this._pairView();
-    else if (this._subError && !this._hass.states[NEBULA_PLAYER]) body = `<div class="pad">${this._title("Nebula isn't ready", esc(this._subError))}</div>`;
+    else if (this._subError && !this._hass.states[this._ownPlayer()]) body = `<div class="pad">${this._title("Nebula isn't ready", esc(this._subError))}</div>`;
     else body = this._narrow ? this._phone() : this._desktop();
     root.innerHTML = `<style>${CSS}</style><div class="app ${this._dark ? "dark" : "light"} ${this._narrow ? "narrow" : "wide"}">${SPIRAL}${body}</div>`;
     const main = root.querySelector(".main");
@@ -540,12 +549,13 @@ class NebulaPanel extends HTMLElement {
   // ---- Settings
 
   _settings() {
+    if (this._cam) return this._camerasView();
     const sp = this._spotify || {};
     const nrow = (icon, t, s, attrs) => `<a class="nrow" ${attrs}><span class="ico">${ic(icon, 22)}</span><div class="col grow"><b>${t}</b>${s ? `<small>${s}</small>` : ""}</div><span class="mut">${ic("chev", 16)}</span></a>`;
     const code = this._code;
     const pairCard = `<div class="card col gap12 pad16" id="paircode">
       <div class="row gap12"><span class="ico">${ic("cast", 22)}</span><div class="col grow"><b>Pair a phone or panel</b><small>Scan with the phone's camera, or type the 6 digits in the Nebula app</small></div></div>
-      ${code?.pin ? `<img class="qr" alt="Pairing QR code" src="/api/nebula/pair_qr?t=${code.t}"><p class="code">${esc(code.pin)}</p><small class="sec center">Valid about ${code.mins} min, single use.</small>` : ""}
+      ${code?.pin ? `<img class="qr" alt="Pairing QR code" src="${esc(code.qr)}"><p class="code">${esc(code.pin)}</p><small class="sec center">Valid about ${code.mins} min, single use.</small>` : ""}
       ${code?.error ? `<p class="err">Couldn't get a code: ${esc(code.error)}</p>` : ""}
       <div><button class="pill" data-act="code">${code?.pin ? "New code" : "Get a pairing code"}</button></div></div>`;
     return `<div class="col gap24 settings">${this._title("Settings")}${this._setupCard()}
@@ -554,6 +564,7 @@ class NebulaPanel extends HTMLElement {
         ${nrow("speaker", "Panel", this._panelOnline ? "Online" : "Offline", 'href="/config/integrations/integration/nebula"')}
         ${nrow("music", "Spotify", sp.linked ? "Linked" : sp.configured ? "Not linked" : "Not set up", 'href="/config/integrations/integration/nebula"')}
         ${this._setup && !this._stepsLeft() ? `<button class="nrow" data-act="checklist" aria-expanded="${!!this._showSetup}"><span class="ico">${ic("list", 22)}</span><div class="col grow"><b>Setup checklist</b><small>${this._setup.total} of ${this._setup.total} done</small></div><span class="mut">${ic(this._showSetup ? "down" : "chev", 16)}</span></button>` : ""}
+        ${this._hass.user?.is_admin ? `<button class="nrow" data-act="cameras"><span class="ico">${ic("cam", 22)}</span><div class="col grow"><b>Cameras</b><small>${esc(this._setup?.items.find((i) => i.id === "cameras")?.detail || "Connect cameras and choose what panels show")}</small></div><span class="mut">${ic("chev", 16)}</span></button>` : ""}
         ${nrow("server", "Integration settings", "Devices, options and updates", 'href="/config/integrations/integration/nebula"')}</section>
       <section class="col gap10"><span class="lab">About</span>
         <div class="nrow"><div class="col grow"><b>Home Assistant</b><small>${esc(this._hass.config?.version || "")}</small></div></div>
@@ -573,7 +584,7 @@ class NebulaPanel extends HTMLElement {
     try {
       const res = await this._hass.callWS({ type: "nebula/setup_action", action });
       this._setup = res;
-      if (!res.ok) this._setupErr = "Couldn't do that here — open the integration to finish it.";
+      if (!res.ok) this._setupErr = res.problem || "Couldn't do that here. Open the integration to finish it.";
     } catch (err) { this._setupErr = err?.message || "Something went wrong"; }
     this._setupBusy = null; this._schedule(true);
   }
@@ -625,21 +636,216 @@ class NebulaPanel extends HTMLElement {
     if (!st || (!this._stepsLeft() && !this._showSetup)) return "";
     const next = this._nextStep();
     const glyph = { ok: "check", missing: "x", attention: "warn", todo: "" };
-    const label = { voice: "Create", speech: "Set up", assist: "Set up", ota: "Install", spotify: "Link" };
+    const label = { voice: "Create", speech: "Set up", assist: "Set up", ota: "Install", spotify: "Link", cameras: "Set up" };
     const opts = "/config/integrations/integration/nebula";
     const rows = st.items.map((i) => {
       let act = `<small class="sec">Done</small>`;
       if (i.state !== "ok") {
         const t = this._setupBusy === i.id ? "Working…" : label[i.id] || "Open";
-        act = i.action === "run" ? `<button class="pill sm" data-setup="${i.id}" ${this._setupBusy ? "disabled" : ""}>${t}</button>`
+        act = i.action === "page" ? `<button class="pill sm" data-act="${i.id}">${t}</button>` : i.action === "run" ? `<button class="pill sm" data-setup="${i.id}" ${this._setupBusy ? "disabled" : ""}>${t}</button>`
           : `<a class="pill sm" href="${esc(i.url || opts)}">${t}</a>`;
       }
-      return `<div class="srow ${i === next ? "nextstep" : ""}"><span class="sg ${i.state}">${glyph[i.state] ? ic(glyph[i.state], 14, 3) : ""}</span>
-        <div class="col grow"><b>${esc(i.title)}${i.required ? "" : " · optional"}</b><small>${esc(i.detail)}</small></div>${act}</div>`;
+      if (i.test) {
+        const busy = this._setupBusy === "test_voice";
+        act = `<button class="pill sm ${i.state === "ok" ? "neu" : ""}" data-setup="test_voice" ${this._setupBusy ? "disabled" : ""}>${busy ? "Testing…" : i.tested ? "Test again" : "Test voice"}</button>`;
+      }
+      // Browsers only allow the microphone on a secure (https) page.
+      const note = i.id === "speech" && !window.isSecureContext
+        ? `<small>The microphone doesn't work in a browser over http. Use a panel or the phone app.</small>` : "";
+      const mark = i.slow ? "attention" : i.state;
+      return `<div class="srow ${i === next ? "nextstep" : ""} ${i.test ? "tall" : ""}"><span class="sg ${mark}">${glyph[mark] ? ic(glyph[mark], 14, 3) : ""}</span>
+        <div class="col grow"><b>${esc(i.title)}${i.required ? "" : " · optional"}</b><small>${esc(i.detail)}</small>${note}</div>${act}</div>`;
     }).join("");
     return `<section class="card setup"><div class="col gap10 pad16"><div class="row"><b class="grow big">${next ? "Finish setting up Nebula" : "Setup checklist"}</b><small class="sec">${st.done} of ${st.total} done</small></div>
       <div class="sbar"><div style="width:${Math.round((100 * st.done) / st.total)}%"></div></div>
       ${this._setupErr ? `<p class="err">${esc(this._setupErr)}</p>` : ""}</div>${rows}</section>`;
+  }
+
+  // ---- Cameras: pick a brand, connect it, choose cameras, test (nebula/camera_setup)
+
+  _camOpen() {
+    this._cam = { step: null, brand: null };
+    this._tab = "settings"; this._room = null;
+    this._camLoad(); this._schedule(true);
+  }
+  // Leaves nothing running: the connection check, a test in progress, and the pictures.
+  _camStop() {
+    const c = this._cam;
+    if (!c) return;
+    clearInterval(c.poll); clearInterval(c.clock); c.poll = c.clock = null;
+    c.unsub?.then((u) => u()).catch(() => {}); c.unsub = null; c.wait = null;
+    Object.values(c.pics || {}).forEach((p) => p.url && URL.revokeObjectURL(p.url)); c.pics = {};
+  }
+  async _camLoad(save) {
+    const c = this._cam;
+    try {
+      const data = await this._hass.callWS({ type: "nebula/camera_setup", ...save });
+      if (this._cam !== c) return false;
+      const was = JSON.stringify(c.data);
+      c.data = data; c.err = null;
+      // Start where this home already is.
+      if (!c.step) {
+        if (data.cameras.some((x) => x.chosen)) c.step = "test";
+        else if (data.cameras.length) c.step = "choose";
+        else { c.brand = data.brands.find((b) => ["signin", "failed"].includes(b.state))?.id || null; c.step = c.brand ? "connect" : "brand"; }
+      }
+      if (c.step === "choose" && !c.ticked) c.ticked = new Set(data.cameras.filter((x) => x.chosen).map((x) => x.id));
+      if (was === JSON.stringify(data) && !save) return true;
+    } catch (err) { c.err = err?.message || "Couldn't read the camera setup"; this._schedule(true); return false; }
+    this._schedule(true);
+    return true;
+  }
+  _camGo(step, brand = this._cam.brand) {
+    const c = this._cam;
+    this._camStop();
+    c.step = step; c.brand = brand; c.ticked = null; c.heard = null; c.confirmNone = false;
+    // Connecting happens on Home Assistant's own pages, maybe in another tab: keep looking.
+    if (step === "connect") c.poll = setInterval(() => this._camLoad(), 4000);
+    this._camLoad(); this._schedule(true);
+    requestAnimationFrame(() => { const m = this.shadowRoot.querySelector(".main"); if (m) m.scrollTop = 0; });
+  }
+  async _camClick(what, value) {
+    const c = this._cam;
+    switch (what) {
+      case "close": this._camStop(); this._cam = null; if (location.search) history.replaceState(null, "", location.pathname); this._loadSetup(); return this._schedule(true);
+      case "step": return this._camGo(value, null);
+      case "brand": return this._camGo("connect", value);
+      case "choose": return this._camGo("choose");
+      case "tick": c.ticked.has(value) ? c.ticked.delete(value) : c.ticked.add(value); return this._schedule(true);
+      case "save": { const n = c.ticked.size; if (await this._camLoad({ cameras: [...c.ticked] })) n ? this._camGo("test") : this._camClick("close"); return; }
+      case "none":
+        if (c.data.cameras.some((x) => x.chosen) && !c.confirmNone) { c.confirmNone = true; return this._schedule(true); }
+        if (await this._camLoad({ none: true })) this._camClick("close");
+        return;
+      case "picture": return this._camPicture(value);
+      case "listen": return this._camListen();
+    }
+  }
+
+  async _camPicture(id) {
+    const c = this._cam;
+    if (c.pics?.[id]?.url) URL.revokeObjectURL(c.pics[id].url);
+    c.pics = { ...c.pics, [id]: { busy: true } }; this._schedule(true);
+    let pic = { note: "Couldn't get a picture. Check that the camera is online", bad: true };
+    try {
+      const res = await this._hass.fetchWithAuth(`/api/nebula/camera_snapshot/${id}`);
+      const blob = res.ok && (await res.blob());
+      const head = blob && new Uint8Array(await blob.slice(0, 2).arrayBuffer());
+      if (head && head[0] === 0xff && head[1] === 0xd8) {
+        pic = res.headers.get("X-Nebula-Fresh") === "0" ? { url: URL.createObjectURL(blob), note: "This is an older picture. The camera didn't send a new one" } : { url: URL.createObjectURL(blob), note: "Picture works" };
+      } else if (res.ok || c.data.cameras.find((x) => x.id === id)?.brand === "nest") pic = { note: "This camera gives no still pictures. Watch it live on a panel instead" };
+    } catch (_) { /* the note above says it */ }
+    if (this._cam !== c || c.step !== "test") { if (pic.url) URL.revokeObjectURL(pic.url); return; }
+    c.pics = { ...c.pics, [id]: pic }; this._schedule(true);
+  }
+
+  // Waits for a real ring or movement, long enough for Ring's once-a-minute check too.
+  _camListen() {
+    const c = this._cam;
+    c.heard = null; c.wait = 90;
+    const end = () => { clearInterval(c.clock); c.clock = null; c.wait = null; c.unsub?.then((u) => u()).catch(() => {}); c.unsub = null; this._schedule(true); };
+    c.unsub = this._hass.connection.subscribeMessage((ev) => {
+      if (ev.type !== "alert" || c.wait == null) return;
+      c.heard = { ok: true, ...ev }; end();
+    }, { type: "nebula/cameras" });
+    c.unsub.catch(() => { c.heard = { ok: false }; end(); });
+    c.clock = setInterval(() => {
+      if (--c.wait > 0) { const el = this.shadowRoot.querySelector("[data-left]"); if (el) el.textContent = `${c.wait} s`; return; }
+      c.heard = { ok: false }; end();
+    }, 1000);
+    this._schedule(true);
+  }
+
+  _camerasView() {
+    const c = this._cam, data = c.data;
+    const head = `<button class="back" data-cam="close">${ic("back", 22, 2.2)}Settings</button>${this._title("Cameras")}`;
+    if (!data) return `<div class="col gap24 settings">${head}${c.err ? `<p class="err">${esc(c.err)}</p>` : `<p class="sec">Looking at what Home Assistant already has…</p>`}</div>`;
+    const steps = [["brand", "Brand"], ["connect", "Connect"], ["choose", "Choose"], ["test", "Test"]];
+    const at = steps.findIndex(([id]) => id === c.step);
+    const can = { brand: true, connect: !!c.brand, choose: data.cameras.length > 0, test: data.cameras.some((x) => x.chosen) };
+    const bar = `<ol class="csteps">${steps.map(([id, t], i) => `<li class="${i === at ? "now" : i < at ? "past" : ""}"><button data-cam="step" data-value="${id}" ${can[id] && i !== at && id !== "connect" ? "" : "disabled"} ${i === at ? 'aria-current="step"' : ""}><i>${i < at ? ic("check", 14, 3) : i + 1}</i>${t}</button></li>`).join("")}</ol>`;
+    const body = { brand: () => this._camBrands(), connect: () => this._camConnect(), choose: () => this._camChoose(), test: () => this._camTest() }[c.step]();
+    return `<div class="col gap18 settings cams">${head}${bar}${c.err ? `<p class="err">${esc(c.err)}</p>` : ""}${body}</div>`;
+  }
+
+  _camChip(b) {
+    const t = { found: ["Found on your network", "good"], starting: ["Starting…", ""], signin: ["Sign in again", "warn"], failed: ["Not connecting", "warn"],
+      connected: [b.video ? `${b.video} camera${b.video === 1 ? "" : "s"}` : "Connected", "good"] }[b.state];
+    return t ? `<span class="cchip ${t[1]}">${t[0]}</span>` : "";
+  }
+  _camBrands() {
+    const { brands, cameras } = this._cam.data;
+    const rank = (b) => ({ signin: 0, failed: 0, found: 1 }[b.state] ?? 2);
+    const stars = brands.filter((b) => b.star).sort((a, b) => rank(a) - rank(b));
+    const card = (b) => `<button class="card cbrand" data-cam="brand" data-value="${b.id}"><span class="cstar">${ic("star", 18)}</span><b>${esc(b.name)}</b><small>${esc(b.effort)}</small>${this._camChip(b)}</button>`;
+    const row = (b) => `<button class="nrow" data-cam="brand" data-value="${b.id}"><div class="col grow"><b>${esc(b.name)}</b><small>${esc(b.effort)}</small></div>${this._camChip(b)}<span class="mut">${ic("chev", 16)}</span></button>`;
+    const none = this._cam.confirmNone ? `<p class="sec">Your panels will stop showing the cameras you chose. Nothing changes in Home Assistant.</p><div class="row gap10"><button class="pill red" data-cam="none">Yes, no cameras</button><button class="pill neu" data-cam="step" data-value="brand">Keep them</button></div>`
+      : `<button class="link cnone" data-cam="none">I don't have cameras</button>`;
+    return `<h2>Which brand do you have?</h2><div class="cbrands">${stars.map(card).join("")}</div>
+      <div class="col gap10">${brands.filter((b) => !b.star).map(row).join("")}</div>
+      ${cameras.length ? `<div><button class="pill" data-cam="choose">Choose from ${cameras.length} connected camera${cameras.length === 1 ? "" : "s"}</button></div>` : ""}${none}`;
+  }
+
+  _camConnect() {
+    const b = this._cam.data.brands.find((x) => x.id === this._cam.brand);
+    if (!b) return this._camBrands();
+    const link = (url, label, cls = "") => `<a class="pill sm ${cls}" href="${esc(url)}" ${url.startsWith("/") ? "" : 'target="_blank" rel="noopener"'}>${esc(label)}</a>`;
+    const box = (kind, title, text, act = "") => `<div class="card cbox ${kind}" role="status"><span class="sg ${kind}">${ic({ ok: "check", attention: "warn", missing: "x" }[kind], 14, 3)}</span><div class="col grow gap4"><b>${title}</b><small>${text}</small></div>${act}</div>`;
+    const name = esc(b.name);
+    const more = `<button class="link" data-cam="step" data-value="brand">Pick another brand</button>`;
+    if (b.id !== "other" && b.state === "connected" && b.video) return `<h2>${name}</h2>${box("ok", `${name} is connected`, `${b.video} camera${b.video === 1 ? "" : "s"} with live video`, `<button class="pill sm" data-cam="choose">Choose cameras</button>`)}${more}`;
+    const status = {
+      signin: () => box("attention", `${name} needs you to sign in again`, "Home Assistant has the form ready. Your cameras come back by themselves", link("/config/integrations/dashboard", "Sign in")),
+      failed: () => box("attention", `Home Assistant can't reach ${name}`, "It keeps trying. Its page says what went wrong", link(b.page, `Open ${b.name}`)),
+      starting: () => box("attention", `${name} is starting`, "This page updates by itself"),
+      connected: () => box("attention", `${name} is connected, but no camera has live video`, "Check the camera in its own app first. Some models never offer live video to Home Assistant", link(b.page, `Open ${b.name}`)),
+      found: () => box("ok", `Home Assistant found ${name} on your network`, "Most of the work is done: just sign in"),
+    }[b.id === "other" ? "" : b.state];
+    if (["signin", "failed", "starting", "connected"].includes(b.state) && b.id !== "other") return `<h2>${name}</h2>${status()}${more}`;
+    if (b.problem) return `<h2>${name}</h2>${box("missing", "One thing first", esc(b.problem), link("/config/updates", "Updates"))}${more}`;
+    const list = b.steps.map((s, i) => {
+      const done = b.id === "vivint" && b.installed && i === 1;
+      return `<li class="card"><i>${done ? ic("check", 16, 3) : i + 1}</i><p class="grow">${esc(s.text)}</p>${done ? `<small class="sec">Installed</small>` : s.url ? link(s.url, s.label) : ""}</li>`;
+    }).join("");
+    return `<h2>${b.id === "other" ? "Another brand" : `Connect ${name}`}</h2>${status ? status() : ""}${b.note ? `<div class="card cnote">${esc(b.note)}</div>` : ""}
+      <ol class="clist">${list}</ol>
+      <p class="sec">You sign in on Home Assistant's own pages. Nebula never sees your camera password.</p>
+      <p class="cwait" role="status"><span class="cdot"></span>${b.id === "other" && b.video ? `${b.video} connected.` : `Waiting for ${b.id === "other" ? "your camera" : name}. This page updates by itself.`}</p>
+      ${b.id === "other" && b.video ? `<div><button class="pill" data-cam="choose">Choose cameras</button></div>` : ""}${more}`;
+  }
+
+  _camChoose() {
+    const c = this._cam, on = c.ticked || new Set();
+    const rows = c.data.cameras.map((x) => `<button class="pick" role="checkbox" aria-checked="${on.has(x.id)}" data-cam="tick" data-value="${esc(x.id)}">
+      <span class="box ${on.has(x.id) ? "on" : ""}">${on.has(x.id) ? ic("check", 16, 3) : ""}</span><div class="col grow"><b>${esc(x.name)}</b><small>${esc([x.maker, x.doorbell && "Doorbell", x.battery && "Battery", !x.online && "Offline"].filter(Boolean).join(" · "))}</small></div></button>`).join("");
+    return `<h2>Which cameras may panels show?</h2>
+      <p class="sec">Anyone standing at a panel can watch these, so leave out rooms you'd rather keep private. Nebula saves no video or pictures.</p>
+      <div class="card cpick">${rows}</div>
+      <div class="row gap10 cfoot"><button class="pill" data-cam="save">${on.size ? `Show ${on.size} camera${on.size === 1 ? "" : "s"}` : "Show none"}</button><button class="link" data-cam="step" data-value="brand">Add another brand</button></div>`;
+  }
+
+  _camTest() {
+    const c = this._cam, cams = c.data.cameras.filter((x) => x.chosen);
+    const bell = cams.some((x) => x.doorbell);
+    const rows = cams.map((x) => {
+      const p = c.pics?.[x.id];
+      return `<div class="srow ctest"><div class="cpic">${p?.url ? `<img alt="Picture from ${esc(x.name)}" src="${p.url}">` : ic("cam", 24)}</div>
+        <div class="col grow"><b>${esc(x.name)}</b><small>${esc(p?.note || [x.maker, x.battery && "Battery", !x.online && "Offline"].filter(Boolean).join(" · "))}</small></div>
+        <button class="pill sm neu" data-cam="picture" data-value="${esc(x.id)}" ${p?.busy ? "disabled" : ""}>${p?.busy ? "Asking…" : p ? "Again" : "Show a picture"}</button></div>`;
+    }).join("");
+    const h = c.heard;
+    const what = { doorbell: "The doorbell rang", person: "Person seen", sound: "Sound heard" }[h?.kind] || "Motion seen";
+    const brands = [...new Set(cams.map((x) => x.brand))].map((id) => c.data.brands.find((b) => b.id === id)).filter(Boolean);
+    const tips = (list) => list.map((b) => `<div class="col gap4"><b>${b.id === "other" ? "Things to try" : esc(b.name)}</b><ul>${b.tips.map((t) => `<li>${esc(t)}</li>`).join("")}</ul></div>`).join("");
+    const result = c.wait != null ? `<p class="cwait" role="status"><span class="cdot"></span>Listening… <span data-left>${c.wait} s</span></p>`
+      : h?.ok && h.late ? `<p class="cres warn" role="status"><b>${what} at ${esc(h.name)}, but it arrived late.</b> Ring's instant alerts aren't reaching Home Assistant, so doorbell rings won't show on panels yet.</p>${tips(brands.filter((b) => b.id === "ring"))}`
+      : h?.ok ? `<p class="cres good" role="status"><b>${what} at ${esc(h.name)}.</b> Alerts work.</p>`
+      : h ? `<p class="cres warn" role="status"><b>Nothing arrived in 90 seconds.</b></p>${tips(brands)}` : "";
+    return `<h2>Do they work?</h2><div class="card setup">${rows}</div>
+      <div class="card col gap12 pad16"><div class="col gap4"><b class="t17">Alerts</b><p class="sec">${bell ? "Press the button, then ring your doorbell or walk past a camera." : "Press the button, then walk past a camera."} Nebula waits up to 90 seconds.</p></div>
+        ${result}<div><button class="pill ${h?.ok && !h.late ? "neu" : ""}" data-cam="listen" ${c.wait != null ? "disabled" : ""}>${h ? "Test again" : "Test alerts"}</button></div></div>
+      <p class="sec">Motion popups are off until you turn them on at each panel: Cameras, then the gear.</p>
+      <div class="row gap10 cfoot"><button class="pill" data-cam="close">Done</button><button class="link" data-cam="choose">Change cameras</button><button class="link" data-cam="step" data-value="brand">Add another brand</button></div>`;
   }
 
   // ---- Panel QR landing (?session&pin&name): confirm, then link via HA's relay
@@ -667,7 +873,7 @@ class NebulaPanel extends HTMLElement {
   // --------------------------------------------------------------- input
 
   _onClick(e) {
-    const el = e.target.closest("[data-act],[data-setup],[data-pick],[data-tab],[data-room],[data-area-power],[data-toggle],[data-scene],[data-source],[data-jump],[data-power],[data-void-off],[data-void-on]");
+    const el = e.target.closest("[data-act],[data-setup],[data-cam],[data-pick],[data-tab],[data-room],[data-area-power],[data-toggle],[data-scene],[data-source],[data-jump],[data-power],[data-void-off],[data-void-on]");
     if (!el || this._suppressClick) return;
     const d = el.dataset;
     if (d.setup) return this._setupAction(d.setup);
@@ -678,7 +884,8 @@ class NebulaPanel extends HTMLElement {
     }
     if (d.areaPower) { e.stopPropagation(); return this._areaPower(d.areaPower); }
     if (d.toggle) { e.stopPropagation(); return this._toggle(d.toggle); }
-    if (d.tab) { this._tab = d.tab; this._room = null; return this._schedule(true); }
+    if (d.cam) return this._camClick(d.cam, d.value);
+    if (d.tab) { this._camStop(); this._cam = null; this._tab = d.tab; this._room = null; return this._schedule(true); }
     if (d.room) { this._room = d.room; return this._schedule(true); }
     if (d.scene) return this._call("scene", "turn_on", d.scene);
     if (d.jump) return this._panel("queue_jump", { uri: d.jump });
@@ -702,7 +909,8 @@ class NebulaPanel extends HTMLElement {
         // No panel to listen: open Home Assistant's own chat, which talks to Nebula.
         history.pushState(null, "", "/lovelace?conversation=1");
         return window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));
-      case "setup": return this._openSettings(".setup .nextstep");
+      case "cameras": return this._camOpen();
+      case "setup": this._camStop(); this._cam = null; return this._openSettings(".setup .nextstep");
       case "welcomelater": return this._welcomeSet("later");
       case "welcomedone": return this._welcomeSet("done");
       case "welcomepair": this._welcomeSet("done"); return this._openSettings("#paircode");
@@ -805,7 +1013,7 @@ class NebulaPanel extends HTMLElement {
       const res = await this._hass.callWS({ type: "call_service", domain: "nebula", service: "pair_code", service_data: {}, return_response: true });
       const pin = res?.response?.pin;
       if (!pin) throw new Error(res?.response?.error || "no code returned");
-      this._code = { pin, t: Date.now(), mins: Math.round((res.response.expires_in || 1800) / 60) };
+      this._code = { pin, qr: res.response.qr, mins: Math.round((res.response.expires_in || 1800) / 60) };
     } catch (err) {
       this._code = { error: err?.message || "unknown error" };
     }
@@ -957,6 +1165,7 @@ section { display: flex; flex-direction: column; gap: 10px; }
 .srow b { font-size: 15px; } .srow small { color: var(--sec); overflow-wrap: anywhere; }
 .sg { width: 24px; height: 24px; border-radius: 12px; flex: none; display: flex; align-items: center; justify-content: center; border: 2px solid var(--sec); }
 .sg.ok { border-color: #4ADE80; color: #4ADE80; } .sg.missing { border-color: #F87171; color: #F87171; } .sg.attention { border-color: #FBBF24; color: #FBBF24; }
+.narrow .srow.tall { flex-wrap: wrap; padding: 14px 16px; } .narrow .srow.tall .grow { flex-basis: calc(100% - 40px); } .narrow .srow.tall .pill { margin-left: 40px; }
 .srow.nextstep { background: color-mix(in srgb, var(--acc) 16%, transparent); }
 .welcome { flex-direction: row; align-items: center; gap: 20px; padding: 20px 24px; position: relative; }
 .welcome > svg { width: 56px; height: 56px; flex: none; } .welcome h2 { margin: 0; font-size: 22px; line-height: 26px; font-weight: 700; }
@@ -969,6 +1178,30 @@ section { display: flex; flex-direction: column; gap: 10px; }
 button.nrow { width: 100%; text-align: left; }
 .pill.sm { height: 36px; padding: 0 16px; border-radius: 18px; font-size: 14px; text-decoration: none; flex: none; }
 .settings, .roomview { max-width: 720px; }
+button.nrow { width: 100%; text-align: left; }
+.cams h2 { margin: 0; font-size: 22px; line-height: 28px; font-weight: 700; text-wrap: balance; } .cams p { margin: 0; font-size: 15px; line-height: 21px; }
+.csteps { list-style: none; margin: 0; padding: 0; display: flex; gap: 8px; } .csteps li { flex: 1; min-width: 0; }
+.csteps button { width: 100%; height: 44px; display: flex; align-items: center; justify-content: center; gap: 8px; border-radius: 22px; background: var(--chip); color: var(--sec); font-size: 14px; font-weight: 500; } .csteps button[disabled] { cursor: default; }
+.csteps i { font-style: normal; width: 22px; height: 22px; border-radius: 11px; display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 700; background: var(--track); flex: none; }
+.csteps .now button { background: var(--acc); color: #FFFFFF; } .csteps .now i { background: rgba(255,255,255,.24); } .csteps .past button { color: var(--tx); }
+.narrow .csteps { gap: 6px; } .narrow .csteps button { flex-direction: column; height: 60px; gap: 3px; border-radius: 16px; font-size: 13px; }
+.cbrands { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; } .narrow .cbrands { grid-template-columns: 1fr; }
+.cbrand { position: relative; text-align: left; padding: 18px 16px; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; } .cbrand b { font-size: 19px; font-weight: 700; } .cbrand small { line-height: 18px; }
+.cstar { color: #FBBF24; position: absolute; top: 16px; right: 14px; display: flex; } .light .cstar { color: #D97706; }
+.cchip { font-size: 13px; font-weight: 500; padding: 4px 10px; border-radius: 12px; background: var(--chip); color: var(--tx); flex: none; } .cbrand .cchip { margin-top: auto; }
+.cchip.good { background: rgba(52,211,153,.16); color: var(--ok); } .cchip.warn { background: rgba(251,191,36,.18); color: #FBBF24; } .light .cchip.warn { color: #92400E; }
+.cams .link { min-height: 44px; padding: 0 4px; font-size: 15px; align-self: flex-start; } .cfoot .link { padding: 0 12px; } .cfoot { flex-wrap: wrap; }
+.cbox { display: flex; align-items: center; gap: 14px; padding: 16px; } .cbox b { font-size: 16px; } .narrow .cbox { flex-wrap: wrap; } .narrow .cbox .grow { flex-basis: calc(100% - 40px); } .narrow .cbox .pill { margin-left: 38px; }
+.cnote { padding: 14px 16px; font-size: 15px; line-height: 21px; border-color: rgba(251,191,36,.5); background: rgba(251,191,36,.08); }
+.clist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; } .clist li { display: flex; align-items: center; gap: 14px; padding: 14px 16px; }
+.clist i { font-style: normal; width: 30px; height: 30px; border-radius: 15px; background: var(--neu); color: var(--neutx); display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 14px; flex: none; }
+.narrow .clist li { flex-wrap: wrap; align-items: flex-start; } .narrow .clist li .grow { flex-basis: calc(100% - 44px); } .narrow .clist .pill { margin-left: 44px; }
+.cwait { display: flex; align-items: center; gap: 10px; color: var(--sec); font-variant-numeric: tabular-nums; } .cdot { width: 10px; height: 10px; border-radius: 5px; background: var(--icon); animation: cpulse 1.4s ease-in-out infinite; }
+@keyframes cpulse { 50% { opacity: .3; } }
+.cpick { overflow: hidden; } .cpick .pick:first-child { border-top: 0; } .cams .setup { max-width: none; } .cams .setup .srow:first-child { border-top: 0; }
+.ctest { padding: 12px 16px; } .cpic { width: 112px; height: 63px; border-radius: 10px; background: #000000; color: #6B6580; display: flex; align-items: center; justify-content: center; overflow: hidden; flex: none; } .cpic img { width: 100%; height: 100%; object-fit: contain; }
+.narrow .ctest { flex-wrap: wrap; } .narrow .ctest .grow { flex-basis: calc(100% - 130px); } .narrow .ctest .pill { margin-left: 128px; }
+.cres.good b { color: var(--ok); } .cres.warn b { color: #FBBF24; } .light .cres.warn b { color: #92400E; } .cams ul { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; font-size: 14px; line-height: 20px; color: var(--sec); }
 .pairwrap { max-width: 440px; margin: 0 auto; padding: 130px 24px 40px; position: relative; }
 .wide .pairwrap { padding-top: 90px; }
 .okcircle { width: 64px; height: 64px; border-radius: 32px; background: #16A34A; color: #FFFFFF; display: flex; align-items: center; justify-content: center; }
@@ -980,7 +1213,7 @@ button.nrow { width: 100%; text-align: left; }
 .mini { position: absolute; left: 14px; right: 14px; bottom: calc(84px + env(safe-area-inset-bottom)); height: 64px; border-radius: 16px; background: var(--dock); border: 1px solid var(--line); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); display: flex; align-items: center; gap: 12px; padding: 0 10px; z-index: 3; cursor: pointer; }
 .mini b { font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .mini small { font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 @media (max-width: 1100px) { .wide .side { display: none; } .split.music .left { width: 440px; } }
-@media (prefers-reduced-motion: reduce) { * { transition: none !important; scroll-behavior: auto !important; } }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; scroll-behavior: auto !important; } }
 `;
 
 customElements.define("nebula-panel", NebulaPanel);

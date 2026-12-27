@@ -497,13 +497,18 @@ class NebulaConversationEntity(conversation.ConversationEntity):
         if known is not None:
             return self._say(user_input, known)
         page = await page_task if page_task else None
-        if page:
+        if page and search_intent.answers(page, text):
             answer = search_intent.extract_answer(page)
             resp = intent.IntentResponse(language=user_input.language or "en")
             resp.async_set_speech(answer)
             _attach_screen(resp, search_intent.screen_for(text, answer, page))
             return conversation.ConversationResult(
                 response=resp, conversation_id=user_input.conversation_id
+            )
+        if agent is None:
+            return self._say(
+                user_input,
+                "I can't answer that yet. Finish setting up Nebula Assist in Home Assistant first.",
             )
         return self._degraded(user_input)
 

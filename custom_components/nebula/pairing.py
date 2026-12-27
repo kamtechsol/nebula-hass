@@ -36,7 +36,7 @@ from homeassistant.core import HomeAssistant
 async def async_get_source_ip(hass: HomeAssistant) -> str | None:
     """This host's LAN IP, as seen from the default route."""
     try:
-        from homeassistant.helpers.network import async_get_source_ip as _get
+        from homeassistant.components.network import async_get_source_ip as _get
 
         return await _get(hass)
     except Exception:  # noqa: BLE001

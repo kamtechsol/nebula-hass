@@ -1,7 +1,6 @@
 """Labelled routing set for router.py — run: python3 tests/test_router.py
 
-Vocabulary mirrors the live install (areas, people, zones, exposed entities as
-of 2026-12-04). Every case is (text, expected route). The router must never
+The vocabulary is a made-up home (areas, people, zones, exposed entities). Every case is (text, expected route). The router must never
 send a LOCAL case to the cloud; a CLOUD case routed local only costs an answer.
 """
 
@@ -25,14 +24,14 @@ COMMAND = next(
 )
 
 VOCAB = router.build_vocab(
-    people=["The Void", "Guest", "Kameron"],
+    people=["The Nook", "Guest", "Samuel"],
     places=["Home", "Home"],
     home_names=[
-        "Bedroom", "Kam’s Bedroom", "Kitchen", "Lighting", "Living Room", "Misc",
-        "WhiteHouse", "Dummy Room", "Turn on all sockets", "The Void Roku (New)",
-        "[LG] webOS TV UT7000PUA", "Little Lamp", "TV Lights", "Klipsh Subwoofer",
+        "Bedroom", "Sam’s Bedroom", "Kitchen", "Lighting", "Living Room", "Misc",
+        "LakeHouse", "Spare Room", "Turn on all sockets", "The Nook Roku (New)",
+        "[LG] webOS TV", "Little Lamp", "TV Lights", "Klipsh Subwoofer",
         "HeadBoard", "Strip Light", "Left Wing", "Right Wing", "Lamp 1 (Left Side)",
-        "Spotify heroband1t", "Kameron’s Bedroom", "Shopping list", "Home",
+        "Spotify sampleuser", "Samuel’s Bedroom", "Shopping list", "Home",
         "Bulb 2", "Lightbulb 1", "Master Lighting", "LED Lighting", "Home Theater",
         "PlayStation 5", "Front Porch", "Garage Overhead Light", "Box Fan",
         "AV Cooling Fan Socket", "Lamp 2 (Right Side) Socket", "Set Alexa volume",
@@ -42,12 +41,12 @@ VOCAB = router.build_vocab(
 L, C = router.LOCAL, router.CLOUD
 CASES = [
     # household people — never leave
-    ("is Kam awake", L),
-    ("what time does Kameron get home", L),
-    ("tell me a joke about Kameron", L),
-    ("Kam’s birthday is in March, what should I get him", L),
-    ("how old is kam", L),
-    ("is the void playing music", L),
+    ("is Sam awake", L),
+    ("what time does Samuel get home", L),
+    ("tell me a joke about Samuel", L),
+    ("Sam’s birthday is in March, what should I get him", L),
+    ("how old is sam", L),
+    ("is the nook playing music", L),
     # presence
     ("who's home", L),
     ("is anyone home right now", L),
@@ -141,7 +140,7 @@ def main() -> int:
     for text, want in CASES:
         if want == C:
             assert router.leaks(text, VOCAB) is None, text
-    assert router.leaks("is Kameron home", VOCAB) == "Kameron"
+    assert router.leaks("is Samuel home", VOCAB) == "Samuel"
     print(f"{len(CASES) - bad}/{len(CASES)} routed as labelled")
     return 1 if bad else 0
 

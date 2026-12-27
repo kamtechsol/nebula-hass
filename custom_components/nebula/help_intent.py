@@ -24,10 +24,10 @@ _LOGGER = logging.getLogger(__name__)
 INTENT_HELP = "NebulaHelp"
 
 _SPEECH = (
-    "I can control lights, switches, locks and thermostats, run scenes, set "
-    "timers and alarms, tell you the weather, date and time, play music, and "
-    "play voice games like 20 Questions and Word Chain — just say what you "
-    "need. Anything past that, I'll think it over."
+    "I can run this display: volume, music, lyrics, the equalizer, brightness, "
+    "timers, alarms, Bluetooth and cameras. I can control your lights, locks and "
+    "thermostats, tell you the weather, keep your shopping list, and play games "
+    "like Word Chain. Ask me anything else and I'll look into it."
 )
 
 _SENTENCES_YAML = """language: "en"
