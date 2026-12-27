@@ -19,6 +19,8 @@ from aiohttp import WSMsgType, web
 from homeassistant.components.http import HomeAssistantView
 from homeassistant.core import HomeAssistant, callback
 
+from .assist_build import ASSIST_BUILD
+
 _LOGGER = logging.getLogger(__name__)
 
 # How long the panel gets to answer a forwarded voice command.
@@ -143,7 +145,9 @@ class PanelChannel:
 
         # Hand the panel its HA identity so it can scope Assist pipeline runs.
         try:
-            await ws.send_json({"type": "welcome", "device_id": self._device_id})
+            await ws.send_json(
+                {"type": "welcome", "device_id": self._device_id, "assist_build": ASSIST_BUILD}
+            )
         except Exception:  # noqa: BLE001
             _LOGGER.debug("Nebula panel: welcome frame failed", exc_info=True)
 

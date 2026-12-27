@@ -10,7 +10,9 @@ for name, attrs in {
     sys.modules[name] = m = types.ModuleType(name)
     vars(m).update(attrs)
 path = pathlib.Path(__file__).resolve().parents[1] / "custom_components/nebula/panel.py"
-spec = importlib.util.spec_from_file_location("panel", path)
+sys.modules["nebula"] = pkg = types.ModuleType("nebula")
+pkg.__path__ = [str(path.parent)]
+spec = importlib.util.spec_from_file_location("nebula.panel", path)
 panel = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(panel)
 
