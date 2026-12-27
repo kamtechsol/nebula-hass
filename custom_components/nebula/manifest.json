@@ -1,6 +1,11 @@
 {
   "domain": "nebula",
   "name": "Nebula Smart Home",
+  "after_dependencies": [
+    "assist_pipeline",
+    "cloud",
+    "google_generative_ai_conversation"
+  ],
   "codeowners": [
     "@kamtechsol"
   ],
@@ -15,9 +20,6 @@
     "todo",
     "persistent_notification",
     "panel_custom"
-  ],
-  "after_dependencies": [
-    "cloud"
   ],
   "documentation": "https://github.com/kamtechsol/nebula-hass",
   "integration_type": "hub",

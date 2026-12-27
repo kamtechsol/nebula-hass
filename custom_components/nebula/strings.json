@@ -43,7 +43,7 @@
       },
       "spotify": {
         "title": "Link Spotify",
-        "description": "Optional. Lets panels and the Nebula app sign in to Spotify with a QR code, so a panel can play as a Spotify speaker.\n\n{linked}\n\n{reachable}\n\n**Your Spotify developer app**\n1. Open [developer.spotify.com](https://developer.spotify.com/dashboard) → Create app\n2. Add this as the Redirect URI:\n\n`{redirect_uri}`\n\n3. Copy the app's Client ID and Client secret below. Leave both blank to skip.",
+        "description": "Optional. Lets panels and the Nebula app sign in to Spotify with a QR code, so a panel can play as a Spotify speaker.\n\n{linked}\n\n{reachable}\n\n**Your Spotify developer app**\n1. Open [developer.spotify.com]({dashboard}) → Create app\n2. Add this as the Redirect URI:\n\n`{redirect_uri}`\n\n3. Copy the app's Client ID and Client secret below. Leave both blank to skip.",
         "data": {
           "spotify_client_id": "Client ID",
           "spotify_client_secret": "Client secret",
@@ -126,7 +126,7 @@
       },
       "spotify": {
         "title": "Link Spotify",
-        "description": "Optional. Lets panels and the Nebula app sign in to Spotify with a QR code, so a panel can play as a Spotify speaker.\n\n{linked}\n\n{reachable}\n\n**Your Spotify developer app**\n1. Open [developer.spotify.com](https://developer.spotify.com/dashboard) → Create app\n2. Add this as the Redirect URI:\n\n`{redirect_uri}`\n\n3. Copy the app's Client ID and Client secret below. Leave both blank to skip.",
+        "description": "Optional. Lets panels and the Nebula app sign in to Spotify with a QR code, so a panel can play as a Spotify speaker.\n\n{linked}\n\n{reachable}\n\n**Your Spotify developer app**\n1. Open [developer.spotify.com]({dashboard}) → Create app\n2. Add this as the Redirect URI:\n\n`{redirect_uri}`\n\n3. Copy the app's Client ID and Client secret below. Leave both blank to skip.",
         "data": {
           "spotify_client_id": "Client ID",
           "spotify_client_secret": "Client secret",

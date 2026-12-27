@@ -190,6 +190,7 @@ class _SetupSteps:
                     else "❌ Home Assistant has no external HTTPS address. Turn on remote access in "
                     "Home Assistant Cloud, or set an external URL in Settings → System → Network."
                 ),
+                "dashboard": "https://developer.spotify.com/dashboard",
                 "redirect_uri": sc.spotify_redirect(self.hass),
             },
         )
