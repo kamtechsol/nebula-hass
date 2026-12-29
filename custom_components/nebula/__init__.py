@@ -63,6 +63,7 @@ from . import spotify_link
 from . import ring_alerts
 from . import camera_setup, cameras, guard
 from . import pair_request
+from . import reports
 from .websocket_api import async_register_websocket
 
 _LOGGER = logging.getLogger(__name__)
@@ -116,6 +117,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         game_intent.async_register(hass)
         help_intent.async_register(hass)
         knowledge_intent.async_register(hass)
+        reports.async_register(hass, panel)
         hass.http.register_view(NebulaPanelView(panel))
         await _async_register_sidebar_panel(hass)
         domain_data["_http_registered"] = True

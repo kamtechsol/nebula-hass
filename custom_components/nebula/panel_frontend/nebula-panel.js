@@ -54,6 +54,7 @@ const ICONS = {
   cam: '<rect x="3" y="7" width="12" height="10" rx="2"/><path d="M15 11l6-3v8l-6-3"/>',
   star: '<path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9-5.2-2.8-5.2 2.8 1-5.9L3.5 9.7l5.9-.8z" fill="currentColor"/>',
   warn: '<path d="M12 7v6M12 17h0"/>',
+  alert: '<path d="M12 4 2.8 19.5h18.4zM12 10v4.5M12 17h0"/>',
 };
 
 const ic = (n, s = 20, w = 1.8) =>
@@ -550,6 +551,7 @@ class NebulaPanel extends HTMLElement {
 
   _settings() {
     if (this._cam) return this._camerasView();
+    if (this._rep) return this._reportsView();
     const sp = this._spotify || {};
     const nrow = (icon, t, s, attrs) => `<a class="nrow" ${attrs}><span class="ico">${ic(icon, 22)}</span><div class="col grow"><b>${t}</b>${s ? `<small>${s}</small>` : ""}</div><span class="mut">${ic("chev", 16)}</span></a>`;
     const code = this._code;
@@ -565,16 +567,71 @@ class NebulaPanel extends HTMLElement {
         ${nrow("music", "Spotify", sp.linked ? "Linked" : sp.configured ? "Not linked" : "Not set up", 'href="/config/integrations/integration/nebula"')}
         ${this._setup && !this._stepsLeft() ? `<button class="nrow" data-act="checklist" aria-expanded="${!!this._showSetup}"><span class="ico">${ic("list", 22)}</span><div class="col grow"><b>Setup checklist</b><small>${this._setup.total} of ${this._setup.total} done</small></div><span class="mut">${ic(this._showSetup ? "down" : "chev", 16)}</span></button>` : ""}
         ${this._hass.user?.is_admin ? `<button class="nrow" data-act="cameras"><span class="ico">${ic("cam", 22)}</span><div class="col grow"><b>Cameras</b><small>${esc(this._setup?.items.find((i) => i.id === "cameras")?.detail || "Connect cameras and choose what panels show")}</small></div><span class="mut">${ic("chev", 16)}</span></button>` : ""}
+        ${this._hass.user?.is_admin && this._reports ? `<button class="nrow" data-rep="open"><span class="ico">${ic("alert", 22)}</span><div class="col grow"><b>Reports</b><small>${this._reports.length ? `${this._reports.length} from your panels` : "Crash and problem reports from your panels"}</small></div><span class="mut">${ic("chev", 16)}</span></button>` : ""}
         ${nrow("server", "Integration settings", "Devices, options and updates", 'href="/config/integrations/integration/nebula"')}</section>
       <section class="col gap10"><span class="lab">About</span>
         <div class="nrow"><div class="col grow"><b>Home Assistant</b><small>${esc(this._hass.config?.version || "")}</small></div></div>
         <div class="nrow"><div class="col grow"><b>Signed in as</b><small>${esc(this._hass.user?.name || "")}</small></div></div></section></div>`;
   }
 
+  // ---- Reports people sent from their panel (nebula/reports): read, download, delete. They go nowhere from here.
+
+  async _repLoad(req = {}) {
+    try { this._reports = (await this._hass.callWS({ type: "nebula/reports", ...req })).reports || []; if (this._rep) this._rep.err = null; } catch (err) {
+      if (this._rep) this._rep.err = err?.message || "Couldn't read the reports"; else this._reports = null; // Nebula itself hasn't restarted yet
+    }
+    this._schedule(true);
+  }
+  _repClose() { if (this._rep?.pic) URL.revokeObjectURL(this._rep.pic); this._rep = null; }
+  async _repClick(what, id) {
+    if (what === "open") { this._rep = {}; this._repLoad(); }
+    if (what === "close") this._repClose();
+    if (what === "back") { this._repClose(); this._rep = {}; }
+    if (what === "show") {
+      const rep = (this._rep = { id });
+      if (this._reports.find((r) => r.id === id)?.picture) this._hass.fetchWithAuth(`/api/nebula/report_picture/${id}`)
+        .then(async (res) => { if (!res.ok) throw 0; const url = URL.createObjectURL(await res.blob()); if (this._rep === rep) rep.pic = url; else URL.revokeObjectURL(url); })
+        .catch(() => { rep.nopic = true; }).then(() => this._schedule(true));
+    }
+    if (what === "sure") this._rep.sure = true;
+    if (what === "delete") { this._repClose(); this._rep = {}; await this._repLoad({ type: "nebula/reports/delete", report: id }); }
+    if (what === "text") {
+      const r = this._reports.find((x) => x.id === id), a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([this._repLines(r).map(([k, v]) => `${k}: ${v.includes("\n") ? `\n${v}` : v}`).join("\n") + "\n"], { type: "text/plain" }));
+      a.download = `nebula-report-${new Date(r.at).toISOString().slice(0, 16).replace(/[:T]/g, "-")}.txt`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    }
+    this._schedule(true);
+  }
+  _repTitle(r) {
+    const kind = { closed: "Nebula closed by itself", froze: "Nebula stopped responding", part: "The Spotify speaker restarted" }[r.kind];
+    return kind || (r.kind === "rating" ? `${r.stars} star${r.stars === "1" ? "" : "s"}` : [r.area, r.text].filter(Boolean).join(": ") || "Problem");
+  }
+  _repWhen(ms) { return new Date(ms).toLocaleString(this._hass.locale?.language, { dateStyle: "medium", timeStyle: "short" }); }
+  _repLines(r) {
+    const names = { did: "They were", area: "About", text: "Their words", stars: "Stars", doing: "On the display", steps: "Last steps", error: "Error", where: "Where in the app", app: "App", assist: "Nebula Assist build", os: "System", model: "Model", serial: "Serial number", up: "Running for", memory: "Memory", free: "Free storage" };
+    return [["What happened", this._repTitle(r)], ["When", this._repWhen(r.at)], ...Object.keys(names).filter((k) => r[k]).map((k) => [names[k], String(r[k])])];
+  }
+  _reportsView() {
+    const rep = this._rep, r = rep.id && this._reports?.find((x) => x.id === rep.id);
+    const err = rep.err ? `<p class="err">${esc(rep.err)}</p>` : "";
+    if (!r) {
+      const icon = { rating: "star", bug: "alert" };
+      const rows = (this._reports || []).map((x) => `<button class="nrow" data-rep="show" data-value="${x.id}"><span class="ico">${ic(icon[x.kind] || "power", 22)}</span><div class="col grow"><b class="cut">${esc(this._repTitle(x))}</b><small>${[this._repWhen(x.at), esc(x.app || ""), x.picture ? "with a picture" : ""].filter(Boolean).join(" · ")}</small></div><span class="mut">${ic("chev", 16)}</span></button>`).join("");
+      return `<div class="col gap18 settings"><button class="back" data-rep="close">${ic("back", 22, 2.2)}Settings</button>${this._title("Reports", "What people sent from your panels. It stays in this Home Assistant.")}${err}
+        <div class="col gap10">${rows || `<p class="sec">Nothing yet. Reports sent from a panel show up here.</p>`}</div></div>`;
+    }
+    const pic = r.picture ? (rep.pic ? `<img class="reppic" alt="Picture of the panel's screen" src="${rep.pic}">` : `<p class="sec">${rep.nopic ? "The picture couldn't be loaded." : "Loading the picture…"}</p>`) : "";
+    const del = rep.sure ? `<button class="pill red" data-rep="delete" data-value="${r.id}">Yes, delete it</button>` : `<button class="pill neu" data-rep="sure">Delete</button>`;
+    return `<div class="col gap18 settings"><button class="back" data-rep="back">${ic("back", 22, 2.2)}Reports</button><h2>${esc(this._repTitle(r))}</h2>${err}
+      <div class="row gap10"><button class="pill" data-rep="text" data-value="${r.id}">Download</button>${del}</div>${pic}
+      <div class="card replines">${this._repLines(r).slice(1).map(([k, v]) => `<div><small>${k}</small><span>${esc(v)}</span></div>`).join("")}</div></div>`;
+  }
+
   // ---- Setup checklist (nebula/setup_status) — shown until everything required is done
 
   async _loadSetup() {
     if (!this._hass.user?.is_admin) return;
+    this._repLoad();
     try { this._setup = await this._hass.callWS({ type: "nebula/setup_status" }); } catch (_) { this._setup = null; }
     this._schedule(true);
   }
@@ -873,7 +930,7 @@ class NebulaPanel extends HTMLElement {
   // --------------------------------------------------------------- input
 
   _onClick(e) {
-    const el = e.target.closest("[data-act],[data-setup],[data-cam],[data-pick],[data-tab],[data-room],[data-area-power],[data-toggle],[data-scene],[data-source],[data-jump],[data-power],[data-void-off],[data-void-on]");
+    const el = e.target.closest("[data-act],[data-setup],[data-cam],[data-rep],[data-pick],[data-tab],[data-room],[data-area-power],[data-toggle],[data-scene],[data-source],[data-jump],[data-power],[data-void-off],[data-void-on]");
     if (!el || this._suppressClick) return;
     const d = el.dataset;
     if (d.setup) return this._setupAction(d.setup);
@@ -885,7 +942,8 @@ class NebulaPanel extends HTMLElement {
     if (d.areaPower) { e.stopPropagation(); return this._areaPower(d.areaPower); }
     if (d.toggle) { e.stopPropagation(); return this._toggle(d.toggle); }
     if (d.cam) return this._camClick(d.cam, d.value);
-    if (d.tab) { this._camStop(); this._cam = null; this._tab = d.tab; this._room = null; return this._schedule(true); }
+    if (d.rep) return this._repClick(d.rep, d.value);
+    if (d.tab) { this._camStop(); this._cam = null; this._repClose(); this._tab = d.tab; this._room = null; return this._schedule(true); }
     if (d.room) { this._room = d.room; return this._schedule(true); }
     if (d.scene) return this._call("scene", "turn_on", d.scene);
     if (d.jump) return this._panel("queue_jump", { uri: d.jump });
@@ -1067,6 +1125,10 @@ small { font-size: 13px; color: var(--sec); }
 .t14 { font-size: 14px } .t15 { font-size: 15px } .t17 { font-size: 17px; font-weight: 700 } .t22 { font-size: 22px; line-height: 26px; font-weight: 700 }
 .lab { font-size: 11px; font-weight: 500; letter-spacing: .12em; text-transform: uppercase; color: var(--lab); }
 .lab2 { font-size: 13px; color: var(--lab); }
+.cut { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.reppic { width: 100%; border-radius: 16px; border: 1px solid var(--line); }
+.replines { padding: 6px 18px; } .replines > div { display: grid; grid-template-columns: 170px 1fr; gap: 4px 16px; padding: 9px 0; } .replines span { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 15px; }
+.narrow .replines > div { grid-template-columns: 1fr; }
 section { display: flex; flex-direction: column; gap: 10px; }
 .title { display: flex; flex-direction: column; gap: 6px; }
 .title h1 { margin: 0; line-height: 1.15; font-weight: 700; text-wrap: balance; }

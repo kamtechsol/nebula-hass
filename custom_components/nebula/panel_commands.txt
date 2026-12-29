@@ -416,8 +416,8 @@ match: (?:show|start|turn on|go to) (?:the |my )?screen ?saver
 [saver]
 group: Screen
 what: Changes the screensaver, by name or from a list
-say: change the screensaver | use the photo screensaver | set the screen saver to orbit
-reply: Screensaver set to Orbit.
+say: change the screensaver | use the photo screensaver | set the screen saver to horizon
+reply: Screensaver set to Horizon.
 voice: chime
 phone: yes
 match: (?:change|switch|pick|choose|open|set|edit) (?:the |my |your )?(?:screen ?saver|clock face)(?: (?:to|to the) (.+))?
@@ -679,6 +679,16 @@ reply: It's Sunday, December 27.
 voice: spoken
 phone: no
 match: what(?:'s| is) (?:the date(?: today)?|today's date|today)|what day (?:of the week )?is (?:it|today)(?: today)?
+
+[report_problem]
+group: This display
+what: Writes a problem report to look at and send
+say: report a problem | report a bug | I want to report a problem with the music | report a problem with the timer, it never rang | send a bug report | file a bug report
+not: report the news | what's the weather report | is there a problem with the traffic | report card
+reply: What went wrong?
+voice: spoken
+phone: no
+match: (?:i(?:'d| would)? (?:want|need|like) to )?(?:report|file|send|write|make) (?:a |an |another )?(?:nebula )?(?:problem|bug|issue|error|crash|problem report|bug report|crash report)(?:,? (?:with|about|in|on|of) (.+))?
 
 [repeat]
 group: This display

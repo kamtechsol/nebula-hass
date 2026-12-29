@@ -108,9 +108,13 @@ class PanelChannel:
 
     async def send_command(self, action: str, **fields: Any) -> bool:
         """Forward a media command to the panel. False if the panel is offline."""
+        return await self.send({"type": "command", "action": action, **fields})
+
+    async def send(self, msg: dict[str, Any]) -> bool:
+        """Send the panel a message. False if it is offline."""
         if not self.connected:
             return False
-        await self._ws.send_json({"type": "command", "action": action, **fields})
+        await self._ws.send_json(msg)
         return True
 
     async def run_text(self, text: str) -> str | None:
@@ -146,7 +150,7 @@ class PanelChannel:
         # Hand the panel its HA identity so it can scope Assist pipeline runs.
         try:
             await ws.send_json(
-                {"type": "welcome", "device_id": self._device_id, "assist_build": ASSIST_BUILD}
+                {"type": "welcome", "device_id": self._device_id, "assist_build": ASSIST_BUILD, "reports": True}
             )
         except Exception:  # noqa: BLE001
             _LOGGER.debug("Nebula panel: welcome frame failed", exc_info=True)
@@ -201,6 +205,8 @@ class PanelChannel:
             if fut is not None and not fut.done():
                 reply = msg.get("reply")
                 fut.set_result(reply if isinstance(reply, str) and reply else None)
+        elif msg.get("type") == "report":
+            self._emit({"type": "panel_report", "report": msg})  # reports.py
         else:
             # heartbeat / ack / anything else — signal liveness only
             self._emit({"type": "panel_ping"})

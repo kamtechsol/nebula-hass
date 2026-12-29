@@ -120,8 +120,8 @@ class NebulaManager:
                 cli = self._clients.get("panel:panel")
                 if cli is not None:
                     cli.last_seen = time.monotonic()
-            if etype == "panel_ping":
-                return  # internal keepalive only — nothing for app listeners
+            if etype in ("panel_ping", "panel_report"):
+                return  # keepalive, and reports that only admins may read (reports.py): nothing for app listeners
             for cb in list(self._listeners):
                 try:
                     cb(event)
