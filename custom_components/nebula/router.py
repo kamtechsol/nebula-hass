@@ -174,6 +174,7 @@ def _alternation(names: set[str]) -> re.Pattern | None:
 class Vocab:
     private: re.Pattern | None
     home: re.Pattern | None
+    names: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -212,7 +213,7 @@ def build_vocab(
                        if m.group(1).lower() not in _GENERIC)
         if name and name.lower() not in _GENERIC:
             home.add(name)
-    return Vocab(private=_alternation(private), home=_alternation(home))
+    return Vocab(private=_alternation(private), home=_alternation(home), names=frozenset(n.lower() for n in home))
 
 
 def is_panel_command(text: str) -> bool:
@@ -221,6 +222,21 @@ def is_panel_command(text: str) -> bool:
     if _ABOUT.search(t):
         return False
     return bool(_PANEL.search(t) or _PHONE.search(t) or _TIMER_PAUSE.search(t) or any(r.search(t) for r in _ON_PANEL))
+
+
+# Done by the panel's own code, not by a rule in the list: TimerVoice, ShoppingVoice.
+_AT_PANEL = re.compile(
+    rf"^{_POLITE}(?:(?:set|start|add|pause|resume|snooze|show)\b.*\b(?:timers?|alarms?)\b.*|(?:what|how (?:much|long))\b.*\b(?:timers?|alarms?)|.*\bshopping list)$",
+    re.IGNORECASE,
+)
+
+
+def is_said_at_panel(text: str) -> bool:
+    """Any command of the panel, also the ones it only takes from somebody standing in front of it."""
+    t = _norm(text).strip().rstrip(".?!").lower()
+    return is_panel_command(t) or bool(_AT_PANEL.search(t)) or any(
+        r and r.search(t) for c in PANEL_COMMANDS for r in (c.match, c.here)
+    )
 
 
 # The same wordings as CameraVoice in CameraHub.kt. "open the garage" is a garage door's.

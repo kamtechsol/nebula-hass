@@ -44,10 +44,12 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.sun import get_astral_event_date
 from homeassistant.util import dt as dt_util
 
-from . import cameras, forecast, multi_intent, quick, search_intent, spotify_transfer, status
-from .knowledge_intent import INTENT_KNOWLEDGE
+from . import cameras, forecast, hearing, multi_intent, quick, search_intent, spotify_transfer, status
+from .knowledge_intent import _KNOWLEDGE, INTENT_KNOWLEDGE
 from .learned import LearnedKnowledge
-from .router import CLOUD, EgressLog, async_vocab, is_camera_command, is_openai, is_panel_command, leaks, route
+from .router import (
+    CLOUD, PANEL_COMMANDS, EgressLog, async_vocab, is_camera_command, is_openai, is_panel_command, is_said_at_panel, leaks, route,
+)
 from .const import (
     CONF_ASSIST_ENABLED,
     CONF_ASSIST_FALLBACK_AGENT,
@@ -77,7 +79,11 @@ _FALL_THROUGH = {
 # public figure's name ("who is kevin hart", which should reach
 # search_intent.py's Wikipedia grounding instead of dead-ending here).
 # Same failure shape both times, so it's caught once here for every case.
-_WAKE_TAIL = re.compile(r"^\W*((hey|hi|ok|okay|a|ah|uh)\W+)?(nebul\w*|nabula)\b\W*", re.IGNORECASE)
+# Misheard sentences (hearing.py): what words may turn into, and which are right as they are.
+_QUESTIONS = {q for k in _KNOWLEDGE for q in k["questions"]}
+_HEARD_AS = hearing.COMMAND_WORDS | hearing.words_of([e for c in PANEL_COMMANDS for e in c.examples("say")] + [*_QUESTIONS])
+_AS_IS = hearing.PLAIN_WORDS | hearing.words_of(e for c in PANEL_COMMANDS for e in c.examples("not"))
+_HOME_COMMAND = re.compile(r"^(?:turn|switch) (?:on|off) |^(?:turn|switch) .+ (?:on|off)$|^(?:dim|brighten|set) ", re.IGNORECASE)
 # "play X on spotify" — Spotify is the service, not a device; without this the
 # built-in agent looks for a media player called "spotify" and fails
 # ("Sorry, I am not aware of any device called spotify").
@@ -157,8 +163,12 @@ def _local_date(iso: str | None) -> date | None:
 
 
 def _attach_screen(response: intent.IntentResponse, screen: dict) -> None:
+    _attach(response, "nebula_screen", screen)
+
+
+def _attach(response: intent.IntentResponse, key: str, value: dict | str) -> None:
     """Patch this specific response instance so its as_dict() also carries a
-    `nebula_screen` directive for the panel. Response objects here are built
+    `nebula_screen` (or `nebula_heard`) directive for the panel. Response objects here are built
     by whichever agent actually answered the turn (the built-in agent for
     weather, the fallback LLM for search/greeting) — there's no single
     construction point in this class to subclass IntentResponse at, so the
@@ -168,7 +178,7 @@ def _attach_screen(response: intent.IntentResponse, screen: dict) -> None:
 
     def _as_dict_with_screen():
         d = original_as_dict()
-        d.setdefault("data", {})["nebula_screen"] = screen
+        d.setdefault("data", {})[key] = value
         return d
 
     response.as_dict = _as_dict_with_screen  # type: ignore[method-assign]
@@ -299,7 +309,7 @@ class NebulaConversationEntity(conversation.ConversationEntity):
         text = (user_input.text or "").strip()
         # Panels stream from just before wake detection, so STT can carry the
         # wake word in ("Nebula what's the weather") — drop it.
-        stripped = _WAKE_TAIL.sub("", text)
+        stripped = hearing.WAKE.sub("", text)
         if stripped and stripped != text:
             text = stripped
             user_input = dataclasses.replace(user_input, text=text)
@@ -383,6 +393,11 @@ class NebulaConversationEntity(conversation.ConversationEntity):
             elif known and _GREETING.search(text):
                 _attach_screen(local.response, {"v": 1, "type": "greeting"})
             return local
+
+        # 1a') nobody knows this sentence: was it misheard? ("open sittings", "turn on the kitchen lice")
+        heard = await self._misheard(user_input, text, cams)
+        if heard is not None:
+            return heard
 
         # 1a) compound commands ("turn on the lights and play jazz"), split
         # locally and run clause by clause through the built-in agent only.
@@ -511,6 +526,43 @@ class NebulaConversationEntity(conversation.ConversationEntity):
                 "I can't answer that yet. Finish setting up Nebula Assist in Home Assistant first.",
             )
         return self._degraded(user_input)
+
+    async def _misheard(
+        self, user_input: conversation.ConversationInput, text: str, cams: list[dict]
+    ) -> conversation.ConversationResult | None:
+        """Do what was probably said, if that is a sentence Nebula knows. See hearing.py."""
+        if multi_intent.split_compound_command(text):
+            return None
+        vocab = await async_vocab(self.hass)
+        names = hearing.words_of(vocab.names)
+
+        def at_panel(s: str) -> bool:
+            return is_said_at_panel(s) or is_camera_command(s, cams)
+
+        def home(s: str) -> bool:
+            # a name from this home, and nothing left over that isn't part of a command
+            return bool(_HOME_COMMAND.match(s) and vocab.home and vocab.home.search(s)) and hearing.only_command_words(vocab.home.sub(" ", s))
+
+        if at_panel(text) or text.lower().strip(" .?!") in _QUESTIONS:
+            return None  # heard right, it just couldn't be done
+        said = await self.hass.async_add_executor_job(
+            hearing.best, text, _HEARD_AS | names, _AS_IS, lambda s: at_panel(s) or s in _QUESTIONS or home(s)
+        )
+        if said is None:
+            return None
+        _LOGGER.debug("Nebula: heard %r, taken as %r", text, said)
+        meant = dataclasses.replace(user_input, text=said)
+        if not at_panel(said):
+            result = await self._converse(meant, BUILTIN_AGENT)
+            return None if result is None or self._is_error(result) or self._should_fall_through(result) else result
+        panel = self.hass.data.get(DOMAIN, {}).get(DATA_PANEL)
+        if panel is not None and user_input.device_id and user_input.device_id == panel.device_id:
+            # Said at the panel, which does its own commands: it takes `nebula_heard` as if it had been said.
+            result = self._say(user_input, f"Did you mean “{said}”?", query=True)
+            _attach(result.response, "nebula_heard", said)
+            return result
+        reply = await self._run_on_panel(meant, said) if is_panel_command(said) or is_camera_command(said, cams) else None
+        return self._say(user_input, reply) if reply is not None else None
 
     def _sun_event(self, name: str, day: date) -> datetime | None:
         when = get_astral_event_date(self.hass, name, day)

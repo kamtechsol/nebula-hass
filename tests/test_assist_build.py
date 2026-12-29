@@ -13,6 +13,7 @@ BUILD = ROOT / "assist_build.py"
 PARTS = (
     "conversation",
     "game_intent",
+    "hearing",
     "help_intent",
     "knowledge_intent",
     "learned",
