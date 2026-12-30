@@ -12,12 +12,14 @@ ROOT = pathlib.Path(__file__).resolve().parents[1] / "custom_components" / "nebu
 BUILD = ROOT / "assist_build.py"
 PARTS = (
     "conversation",
+    "forecast",
     "game_intent",
     "hearing",
     "help_intent",
     "knowledge_intent",
     "learned",
     "multi_intent",
+    "places",
     "quick",
     "router",
     "search_intent",
@@ -29,7 +31,7 @@ def _code() -> str:
     digest = hashlib.sha256()
     for part in PARTS:
         digest.update((ROOT / f"{part}.py").read_bytes())
-    for text in ("misheard.txt", "panel_commands.txt"):
+    for text in ("misheard.txt", "panel_commands.txt", "places.txt"):
         digest.update((ROOT / text).read_bytes())
     for node in ast.parse((ROOT / "const.py").read_text()).body:
         if isinstance(node, ast.Assign) and node.targets[0].id == "DEFAULT_PERSONA":

@@ -35,16 +35,19 @@ import logging
 import re
 import time
 
+import aiohttp
+
 from homeassistant.components import conversation
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import MATCH_ALL
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.helpers import entity_registry as er, intent
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.sun import get_astral_event_date
 from homeassistant.util import dt as dt_util
 
-from . import cameras, forecast, hearing, multi_intent, quick, search_intent, spotify_transfer, status
+from . import cameras, forecast, hearing, multi_intent, places, quick, search_intent, spotify_transfer, status
 from .knowledge_intent import _KNOWLEDGE, INTENT_KNOWLEDGE
 from .learned import LearnedKnowledge
 from .router import (
@@ -359,9 +362,18 @@ class NebulaConversationEntity(conversation.ConversationEntity):
         if said is not None:
             return self._say(user_input, said, query=True)
 
+        # 0a'') the time or the weather in another place ("what time is it in Paris").
+        # The built-in agent drops the place and answers for this home.
+        elsewhere = await self._elsewhere(text)
+        if elsewhere is not None and elsewhere.kind != "other":
+            answered = await self._answer_elsewhere(user_input, text, elsewhere)
+            if answered is not None:
+                return answered
+            elsewhere = None  # "tokyo weather", but no such city: an ordinary question
+
         # 0b) a forecast for a named day or range ("is it gonna rain next week")
         # — the built-in agent would answer with current conditions instead.
-        is_weather = bool(_WEATHER.search(text)) and not _NOT_WEATHER.search(text)
+        is_weather = bool(_WEATHER.search(text)) and not _NOT_WEATHER.search(text) and elsewhere is None
         if is_weather and forecast.FUTURE.search(text):
             answered = await self._answer_forecast(user_input, text)
             if answered is not None:
@@ -707,6 +719,48 @@ class NebulaConversationEntity(conversation.ConversationEntity):
         return conversation.ConversationResult(
             response=resp, conversation_id=user_input.conversation_id
         )
+
+    async def _elsewhere(self, text: str) -> places.Asked | None:
+        """A question about a place outside this home; its rooms, devices and zones aren't."""
+        asked = None if multi_intent.COMMAND.match(text) else places.parse(text)
+        if asked is None:
+            return None
+        name = asked.place.removeprefix("the ")
+        zones = {z.name.lower() for z in self.hass.states.async_all("zone")}
+        if name in zones or name in (await async_vocab(self.hass)).names:
+            return None
+        return asked
+
+    async def _answer_elsewhere(
+        self, user_input: conversation.ConversationInput, text: str, asked: places.Asked
+    ) -> conversation.ConversationResult | None:
+        """Only the name of the place goes out, to the weather service."""
+        session = async_get_clientsession(self.hass)
+
+        async def get(url: str, params: dict) -> dict | list:
+            self._egress.record("open-meteo", params.get("name") or f"{params['latitude']} {params['longitude']}")
+            async with session.get(url, params=params, timeout=aiohttp.ClientTimeout(total=6)) as reply:
+                reply.raise_for_status()
+                return await reply.json()
+
+        try:
+            place = await places.find(asked, get)
+            if place is None:
+                return None if not asked.certain else self._say(user_input, f"I couldn't find a place called {asked.place.title()}.", query=True)
+            if asked.kind != "weather":
+                there = [dt_util.now(await dt_util.async_get_time_zone(c.zone)) for c in place.cities]
+                said = places.tell_time(place, there, dt_util.now().date()) if asked.kind == "time" else places.tell_date(place, there)
+                return self._say(user_input, said, query=True)
+            unit = self.hass.config.units.temperature_unit
+            found = await places.weather(place, "F" in unit, get)
+        except (aiohttp.ClientError, TimeoutError, KeyError, ValueError, TypeError):
+            _LOGGER.warning("Nebula: couldn't look up %r", asked.place, exc_info=True)
+            return None if not asked.certain else self._say(user_input, f"I couldn't look up {asked.place.title()} right now.", query=True)
+        said, focus = places.tell_weather(text, place, found)
+        result = self._say(user_input, said, query=True)
+        if len(found) == 1:  # the panel's weather icon shows one place
+            _attach_screen(result.response, places.screen(place, found[0], "F" in unit, focus))
+        return result
 
     async def _fetch_forecast(self) -> tuple[str, list[dict]] | None:
         """(entity_id, daily forecast) from the first weather entity, or None."""

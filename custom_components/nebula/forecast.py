@@ -180,8 +180,8 @@ def _one_day(t: str, d: date, f: dict, today: date, precip_q: bool, snow_q: bool
     p = f.get("precipitation_probability")
     if precip_q and p is not None:
         kind = "snow" if snow_q else "rain"
-        odds = f"{round(p)}% chance of {kind} {_on(name)}"
-        verdict = f"Yes, there's a {odds}." if p >= 50 else f"Probably not, only a {odds}."
+        odds = f"{'an' if round(p) in (8, 11, 18) or 80 <= p < 90 else 'a'} {round(p)}% chance of {kind} {_on(name)}"
+        verdict = f"Yes, there's {odds}." if p >= 50 else f"Probably not, only {odds}."
         return f"{verdict} It looks {cond}{temps}."
     return f"{lead} looks {cond}{temps}."
 
