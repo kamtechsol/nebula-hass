@@ -3,7 +3,7 @@
 "open sittings" → "open settings". Nothing is guessed freely: a word may only turn
 into one that *sounds* alike and that Nebula knows (its commands, its knowledge
 base, the names in this home), and the caller only accepts a result that is a
-sentence it already knows. A word Nebula knows is taken as heard. Runs after every
+sentence it already knows. What can't be worked out that way is in misheard.txt. A word Nebula knows is taken as heard. Runs after every
 exact rule has passed and before the cloud. No Home Assistant in here:
 tests/test_hearing.py.
 """
@@ -13,6 +13,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable
 from functools import lru_cache
 from itertools import product
+from pathlib import Path
 import re
 
 # "Hey Nebula" as speech recognition writes it: "And nebula", "A nebular", "Um. Hey Nebula. Hey Nebula". VoiceService.kt has the same.
@@ -92,12 +93,22 @@ def clean(text: str) -> str:
     return " ".join(re.sub(r"[^\w' %:-]+", " ", WAKE.sub("", text).lower().replace("’", "'")).split())
 
 
+def _corrections() -> dict[str, str]:
+    lines = (line.split("=", 1) for line in (Path(__file__).parent / "misheard.txt").read_text(encoding="utf-8").splitlines() if "=" in line and line[0] != "#")
+    return {clean(wrong): said.strip() for said, wrongs in lines for wrong in wrongs.split("|")}
+
+
+# As written by speech recognition → what was said. Always a command of the panel.
+CORRECTIONS = _corrections()
+
+
 def readings(text: str, known: Iterable[str], trusted: Iterable[str] = ()) -> dict[str, float]:
     """What may have been said, likeliest first, with how far off each is; never `text` itself.
 
     `known`: words it may turn into. `trusted`: further words that are right as they are."""
     known = {w for w in known if len(w) > 1}
     sure = known | set(trusted)
+    known -= _NUMBERS  # never guessed at: "volume town" isn't "volume ten"
     said = clean(text).split()
     if not said or len(said) > 12:
         return {}
@@ -145,6 +156,8 @@ def best(text: str, known: Iterable[str], trusted: Iterable[str], accept: Callab
     # After "play" comes a title, and titles are made of anything.
     if re.match(r"(?:play|put on|listen to|shuffle)\b", clean(text)):
         return None
+    if (said := CORRECTIONS.get(clean(text))) is not None:
+        return said
     known = set(known)
     first = None
     for s, cost in readings(text, known, trusted).items():

@@ -29,7 +29,8 @@ def _code() -> str:
     digest = hashlib.sha256()
     for part in PARTS:
         digest.update((ROOT / f"{part}.py").read_bytes())
-    digest.update((ROOT / "panel_commands.txt").read_bytes())
+    for text in ("misheard.txt", "panel_commands.txt"):
+        digest.update((ROOT / text).read_bytes())
     for node in ast.parse((ROOT / "const.py").read_text()).body:
         if isinstance(node, ast.Assign) and node.targets[0].id == "DEFAULT_PERSONA":
             digest.update(ast.literal_eval(node.value).encode())

@@ -1,0 +1,32 @@
+# Commands speech recognition writes down wrong, and what was really said. Read by hearing.py.
+#
+#   what was said = how it gets written | another way
+#
+# Only what hearing.py can't work out from the sound (tests/test_hearing.py says so), only commands the panel does
+# itself, and only when it can't be anything else: "on mute" may be either, so it isn't here. Never locks, doors,
+# numbers or anything that can't be taken back.
+
+pause = pose it | paul's | paws it
+pause the music = post the music | pose music | pores the music
+resume = resumed | presume
+next song = text song | nick song | next on | next tongue | necks on
+previous song = previous on
+skip this song = kip this song | skip the sung | skipped this song
+volume up = volume of | volume a | volume cup
+volume down = volume town | volume dawn
+turn it up = turn it a | turn a dub | turned it up
+turn it down = turn it down town | turn it dawn | turned it down
+louder = louder louder | allowed her | loud her
+quieter = quiet her | quite a | quite her
+mute = mutes | mute it mute it
+go home = go phone | gohan | girl home | go hume
+go back = go back on | go backs
+open settings = and settings | hoping settings | open said things | opens settings | open the sitting
+dim the screen = dim the scream | dim this cream
+turn off the screen = turn off the scream | turn of the scream
+show the lyrics = show the leer ricks | show the lyric | show the lirics
+set the equalizer to jazz = set the equal laser to jazz | set the equal iser to jazz
+set the equalizer to rock = set the equal laser to rock | set the equal either to rock
+set the equalizer to pop = set the equalizer to pup | set the equal laser to pop
+turn on comet = turn on common | turn on comic
+turn off comet = turn off common | turn off comic
