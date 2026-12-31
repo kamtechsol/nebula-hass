@@ -4,5 +4,5 @@ It goes up with every change to Nebula Assist. After a change, run
 python3 tests/test_assist_build.py to raise it; the test fails until then.
 """
 
-ASSIST_BUILD = 38
-ASSIST_CODE = "72b158a6fbd2eb64"
+ASSIST_BUILD = 39
+ASSIST_CODE = "38a95623d2471832"

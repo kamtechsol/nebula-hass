@@ -67,6 +67,9 @@ from .device import panel_device_info
 _LOGGER = logging.getLogger(__name__)
 
 BUILTIN_AGENT = "conversation.home_assistant"
+# The panel woke up, but nobody said "Nebula" (VoiceService.kt): people talking, a television. Known commands
+# still work; anything else is dropped without an answer and nothing goes out to the internet.
+UNNAMED = "nebula-unnamed-"
 
 # Built-in "couldn't do it" outcomes that should fall through to the LLM.
 _FALL_THROUGH = {
@@ -169,9 +172,9 @@ def _attach_screen(response: intent.IntentResponse, screen: dict) -> None:
     _attach(response, "nebula_screen", screen)
 
 
-def _attach(response: intent.IntentResponse, key: str, value: dict | str) -> None:
+def _attach(response: intent.IntentResponse, key: str, value: dict | str | bool) -> None:
     """Patch this specific response instance so its as_dict() also carries a
-    `nebula_screen` (or `nebula_heard`) directive for the panel. Response objects here are built
+    `nebula_screen` (or `nebula_heard`, `nebula_dropped`) directive for the panel. Response objects here are built
     by whichever agent actually answered the turn (the built-in agent for
     weather, the fallback LLM for search/greeting) — there's no single
     construction point in this class to subclass IntentResponse at, so the
@@ -362,9 +365,13 @@ class NebulaConversationEntity(conversation.ConversationEntity):
         if said is not None:
             return self._say(user_input, said, query=True)
 
+        unnamed = (user_input.conversation_id or "").startswith(UNNAMED)
+
         # 0a'') the time or the weather in another place ("what time is it in Paris").
         # The built-in agent drops the place and answers for this home.
         elsewhere = await self._elsewhere(text)
+        if unnamed and elsewhere is not None:
+            return self._drop(user_input)  # the place name would go out
         if elsewhere is not None and elsewhere.kind != "other":
             answered = await self._answer_elsewhere(user_input, text, elsewhere)
             if answered is not None:
@@ -393,13 +400,15 @@ class NebulaConversationEntity(conversation.ConversationEntity):
             and local.response.intent is not None
             and local.response.intent.intent_type == INTENT_KNOWLEDGE
         )
+        if unnamed and known:
+            return self._drop(user_input)  # "thank you", said to somebody else
         chit_chat = (
             local is not None
             and not known
             and _GREETING.search(text)
             and not (local.response.success_results or local.response.failed_results)
         )
-        if local is not None and not chit_chat and not self._should_fall_through(local):
+        if local is not None and not chit_chat and not self._should_fall_through(local) and not (unnamed and self._is_error(local)):
             if not self._is_error(local) and _WEATHER.search(text):
                 await self._attach_weather_screen(local)
             elif known and _GREETING.search(text):
@@ -416,6 +425,9 @@ class NebulaConversationEntity(conversation.ConversationEntity):
         compound = await self._run_compound_command(user_input, text)
         if compound is not None:
             return compound
+
+        if unnamed and not is_weather:
+            return self._drop(user_input)
 
         # 1b') "play <song/artist/playlist>": the built-in agent only plays on
         # players that support media search, which the Nebula player doesn't,
@@ -451,6 +463,9 @@ class NebulaConversationEntity(conversation.ConversationEntity):
             answered = await self._answer_forecast(user_input, text)
             if answered is not None:
                 return answered
+
+        if unnamed:
+            return self._drop(user_input)
 
         # 1d) privacy router (router.py): anything about the household — its
         # people, who's home, the live state of its devices — never leaves.
@@ -957,6 +972,13 @@ class NebulaConversationEntity(conversation.ConversationEntity):
         return conversation.ConversationResult(
             response=resp, conversation_id=user_input.conversation_id
         )
+
+    def _drop(self, user_input: conversation.ConversationInput) -> conversation.ConversationResult:
+        """Not said to Nebula: no answer. What was said isn't logged either."""
+        _LOGGER.debug("Nebula: nobody said the name, dropped")
+        result = self._say(user_input, "", query=True)
+        _attach(result.response, "nebula_dropped", True)
+        return result
 
     def _degraded(
         self, user_input: conversation.ConversationInput

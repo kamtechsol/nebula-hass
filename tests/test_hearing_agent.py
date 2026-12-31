@@ -75,3 +75,32 @@ async def test_other_questions_still_go_on(hass, say):
     for text in ("who sings hallelujah", "what is a comet", "how do you spell present"):
         _, heard, web = await say(text, "echo")
         assert heard is None and web, text
+
+
+async def test_woken_without_the_name_only_commands_count(hass, say):
+    """The panel marks a turn where nobody said "Nebula": nothing of it may go out, and it gets no answer."""
+    on = async_mock_service(hass, "light", "turn_on")
+    agent = next(e.entity_id for e in er.async_get(hass).entities.values() if e.domain == "conversation" and e.platform == DOMAIN)
+    from custom_components.nebula import conversation as mod
+
+    async def unnamed(text):
+        with (patch("custom_components.nebula.search_intent.async_find_subject", AsyncMock(return_value=None)) as web,
+              patch.object(mod.NebulaConversationEntity, "_assist_agent", return_value="conversation.cloud") as cloud,
+              patch.object(mod.NebulaConversationEntity, "_converse_with_retry", AsyncMock(return_value=None)) as llm,
+              patch.object(mod.NebulaConversationEntity, "_play_query", AsyncMock(return_value="Playing.")) as play,
+              patch.object(mod.places, "find", AsyncMock(side_effect=AssertionError("went out"))),
+              patch.object(mod.EgressLog, "record") as out):
+            result = await conversation.async_converse(hass, text, "nebula-unnamed-1", Context(), "en", agent, device_id="echo")
+        d = result.response.as_dict()
+        assert not (web.called or cloud.called or llm.called or play.called or out.called), text
+        return d["speech"]["plain"]["speech"], d.get("data", {}).get("nebula_dropped")
+
+    for text in ("who sings hallelujah", "I told him we should leave on Friday", "what is the capital of france", "hello", "thank you",
+                 "what time is it in paris", "what's the weather in chicago", "play outside for a while", "turn on the heat in the car",
+                 "how old is kevin hart", "is my sister coming tonight", "call my mom"):
+        said, dropped = await unnamed(text)
+        assert dropped is True and said == "", (text, said)
+    for text in ("turn on the kitchen lights", "turn on the kitchen lice"):
+        _, dropped = await unnamed(text)
+        assert not dropped, text
+    assert len(on) == 2
