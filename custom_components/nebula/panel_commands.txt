@@ -19,6 +19,8 @@
 {PCT} = (?: ?%| percent)?
 {TIME} = (?:(?:(?:\d+|half an|an?|[a-z]+)[ -])+(?:hours?|minutes?|mins?|seconds?|secs?)(?: and (?:a half|(?:\d+|[a-z]+) (?:minutes?|seconds?)))?)
 {SOUND} = (?:music|volume|sound|audio|speaker)
+{VOICE} = (?:(?:the |your |nebula'?s? )?(?:voice|speech|talking)|the assistant|nebula)(?:'?s)?
+{NOTICE} = (?:(?:the |your |my )?(?:notification|alert|chime|system sound|notification sound)s?)
 {SONG} = (?:song|track)
 {TEXT} = (?:text|font|letters|words|writing)(?: size)?
 {WIFI} = (?:wi-?fi|wi fi|wireless|network)
@@ -51,7 +53,7 @@ phone: no
 match: (?:turn|crank|bring) (?:it|this|(?:the |your )?{SOUND}) (?:back )?up(?: {BIT})?
 match: (?:turn|crank) up (?:it|the {SOUND}|{SOUND})(?: {BIT})?
 match: (?:raise|increase) (?:the |your )?(?:volume|sound)(?: {BIT})?
-match: volume up|(?:make it |play it )?(?:{BIT}|much )?louder|i can(?:'t|not) hear (?:it|you|the music)
+match: volume up|(?:make it |play it )?(?:{BIT}|much )?louder|i can(?:'t|not) hear (?:it|the music)
 
 [volume_down]
 group: Volume
@@ -65,11 +67,11 @@ match: (?:turn|bring) (?:it|this|(?:the |your )?{SOUND}) (?:back )?down(?: {BIT}
 match: turn down (?:it|the {SOUND}|{SOUND})(?: {BIT})?
 match: (?:lower|decrease|reduce) (?:the |your )?(?:volume|sound)(?: {BIT})?
 match: volume down|(?:make it |play it )?(?:{BIT}|much )?(?:quieter|softer|less loud)
-match: (?:it'?s|it is|this is|that'?s|the music is|the music's|you'?re|you are) (?:way |a bit |a little |much )?too loud
+match: (?:it'?s|it is|this is|that'?s|the music is|the music's) (?:way |a bit |a little |much )?too loud
 
 [mute]
 group: Volume
-what: Silences the panel until you say unmute
+what: Silences the music until you say unmute; Nebula and the alerts can still be heard
 say: mute | mute the music | silence | turn the sound off
 not: mute the tv | mute the microphone | mute the kitchen
 reply: Muted.
@@ -91,15 +93,108 @@ match: (?:turn|switch) (?:(?:back )?on (?:the )?sound|(?:the )?sound (?:back )?o
 
 [volume_get]
 group: Volume
-what: Says how loud the panel is
+what: Says how loud the music is
 say: what's the volume | how loud is the music | what volume are you at
 not: what's the volume on the tv | what's the volume of a cube
 reply: The volume is at 40 percent.
 voice: spoken
 phone: yes
 match: what(?:'s| is) (?:the|your) volume(?: level| at| set to| right now)?
-match: how loud (?:is (?:it|the music|the volume)|are you)
+match: how loud is (?:it|the music|the volume)
 match: what volume (?:is it|are you)(?: (?:at|on))?
+
+[voice_volume_set]
+group: Volume
+what: Sets how loud Nebula talks, apart from the music
+say: set your voice volume to 50 | turn your voice down to 30 percent | nebula volume 40 | talk at 60 percent
+not: set the volume to 50 | set the kitchen volume to 30 | change your voice
+reply: My voice is at 50 percent.
+voice: spoken
+phone: yes
+match: (?:(?:set|turn|put|change|bring) )?{VOICE} (?:volume|level|loudness) (?:(?:up|down|back) )?(?:to |at )?({NUM}){PCT}
+match: (?:set|turn|put|bring) {VOICE} (?:(?:up|down|back) )?(?:to|at) ({NUM}){PCT}
+match: (?:talk|speak) at ({NUM}){PCT}(?: volume)?
+
+[voice_volume_up]
+group: Volume
+what: Makes Nebula talk louder
+say: speak up | talk louder | speak a little louder | turn your voice up | raise your voice | I can't hear you
+not: turn it up | louder | turn up the speaker
+reply: My voice is at 75 percent.
+voice: spoken
+phone: no
+match: speak up(?: {BIT})?|(?:talk|speak) (?:{BIT}|much )?louder|raise your voice(?: {BIT})?|i can(?:'t|not) hear you
+match: turn (?:{VOICE}(?: volume)? up|up {VOICE}(?: volume)?)(?: {BIT})?
+match: make {VOICE} (?:{BIT}|much )?louder
+
+[voice_volume_down]
+group: Volume
+what: Makes Nebula talk quieter
+say: talk quieter | speak softer | turn your voice down a little | lower your voice | you're too loud
+not: turn it down | quieter | the music is too loud
+reply: My voice is at 55 percent.
+voice: spoken
+phone: no
+match: (?:talk|speak) (?:{BIT}|much )?(?:quieter|softer|more quietly|less loud)|lower your voice(?: {BIT})?
+match: turn (?:{VOICE}(?: volume)? down|down {VOICE}(?: volume)?)(?: {BIT})?
+match: make {VOICE} (?:{BIT}|much )?(?:quieter|softer)
+match: (?:you'?re|you are|your voice is) (?:way |a bit |a little |much )?too loud
+
+[voice_volume_get]
+group: Volume
+what: Says how loud Nebula talks
+say: how loud is your voice | what's your voice volume | how loud are you
+not: how loud is the music | what's the volume
+reply: My voice is at 65 percent.
+voice: spoken
+phone: yes
+match: how loud (?:is {VOICE}|are you)
+match: what(?:'s| is) {VOICE} (?:volume|level)(?: level| at| set to| right now)?
+
+[system_volume_set]
+group: Volume
+what: Sets how loud notifications, alerts and the start-up sound are, apart from the music
+say: set the notification volume to 30 | turn the alerts down to 20 percent | chime volume 40 | put the system sounds at half
+not: set the alarm volume to 50 | set the volume to 30 | set an alert for 7
+reply: Notifications are at 30 percent.
+voice: spoken
+phone: yes
+match: (?:(?:set|turn|put|change|bring) )?{NOTICE} (?:volume|level|loudness) (?:(?:up|down|back) )?(?:to |at )?({NUM}){PCT}
+match: (?:set|turn|put|bring) {NOTICE} (?:(?:up|down|back) )?(?:to|at) ({NUM}){PCT}
+
+[system_volume_up]
+group: Volume
+what: Makes notifications and alerts louder
+say: turn the notifications up | make the alerts louder | turn up the chimes a little
+not: turn it up | turn up the alarm
+reply: Notifications are at 65 percent.
+voice: spoken
+phone: no
+match: turn (?:{NOTICE}(?: volume)? up|up {NOTICE}(?: volume)?)(?: {BIT})?
+match: make {NOTICE} (?:{BIT}|much )?louder
+
+[system_volume_down]
+group: Volume
+what: Makes notifications and alerts quieter
+say: turn the notifications down | make the alerts quieter | the chimes are too loud | turn down the notification volume
+not: turn it down | turn off the notifications
+reply: Notifications are at 45 percent.
+voice: spoken
+phone: no
+match: turn (?:{NOTICE}(?: volume)? down|down {NOTICE}(?: volume)?)(?: {BIT})?
+match: make {NOTICE} (?:{BIT}|much )?(?:quieter|softer)
+match: {NOTICE} (?:is|are) (?:way |a bit |a little |much )?too loud
+
+[system_volume_get]
+group: Volume
+what: Says how loud notifications are
+say: how loud are the notifications | what's the notification volume
+not: what's the volume | what are my notifications
+reply: Notifications are at 55 percent.
+voice: spoken
+phone: yes
+match: how loud (?:is|are) {NOTICE}
+match: what(?:'s| is) {NOTICE} (?:volume|level)(?: level| at| set to| right now)?
 
 [ring_volume]
 group: Volume
@@ -546,6 +641,34 @@ match: (?:(?:turn|switch) (?:on|off)|enable|disable) (?:the )?(?:motion|camera|c
 match: (?:turn|switch) (?:the )?(?:motion|camera|camera motion) (?:alerts?|notifications?|banners?) (?:on|off)
 
 # ---------------------------------------------------------------- the panel itself
+
+[dnd_on]
+group: This display
+what: Turns on Do Not Disturb. Alarms, timers and offline alerts still come through
+say: do not disturb | turn on do not disturb
+not: do not disturb the baby | is do not disturb on
+reply: Do Not Disturb is on.
+voice: spoken
+phone: yes
+match: (?:(?:turn|switch) on |enable |activate |start )?(?:do not|don't) disturb(?: mode)?(?: on)?|(?:turn|switch) (?:do not|don't) disturb(?: mode)? on
+
+[dnd_off]
+group: This display
+what: Turns Do Not Disturb off
+say: turn off do not disturb | stop do not disturb
+reply: Do Not Disturb is off.
+voice: spoken
+phone: yes
+match: (?:(?:turn|switch|shut) off |disable |deactivate |stop |end |cancel )(?:do not|don't) disturb(?: mode)?|(?:turn |switch )?(?:do not|don't) disturb(?: mode)? off
+
+[dnd_get]
+group: This display
+what: Says if Do Not Disturb is on
+say: is do not disturb on
+reply: Do Not Disturb is off.
+voice: spoken
+phone: yes
+match: is (?:do not|don't) disturb(?: mode)? (?:still )?(?:on|off)
 
 [mic_off]
 group: This display
